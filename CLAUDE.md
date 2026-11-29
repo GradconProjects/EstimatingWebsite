@@ -1543,14 +1543,26 @@ the faces of the piles", with a rate build-up as the guide). Rules:
   per-m³ charge) and flags that NO pump hire hours were added — add the pump
   on that band if a separate pump places the blinding. The vertical blinding
   to the wall face carries no pumping line.
+- **The wall's own shotcrete is pumped too** (Boma, same day: "but the
+  shotcrete wall concrete requires pumping too"): the Concrete tab's tick
+  `shotPump` (`shot-pump`; UNSET = ON, `shotPumped(d)`) emits a second
+  `Allowances` "Pumped volume" line — spec "Concrete pumping — shotcrete wall
+  concrete", the sprayed m³ INCLUDING rebound — so every shotcrete wall,
+  saved ones included, carries it until unticked. The bridge adds it to the
+  same CONCRETE PUMPING "Pumped volume" row (the blinding's and the wall's m³
+  together) and its flag says the pump & air compressor themselves are in the
+  all-in rate, so no hire hours were added; `SHOTCRETE_ALLIN.separate` states
+  both pumped volumes on the card. It is the per-m³ charge on top of the
+  rate's own pump-and-compressor allowance — the estimator's to untick if the
+  rate is read as covering it.
 `verify.mjs` pins the row, the guide's figures, the visibility rule, the
 costing (54 m² = $18,900 and nothing else, no m³, no fees, no crew pour),
 the overlap reading, the Estimates source and the bridge (face, no grade row,
 blinding, pumping, an older takeoff, no face, a concrete wall untouched);
 `test-shotcrete-allin.mjs` proves the card (first row on the wall, absent on
 a slab, $18,900, the fold, the overlap warning and its clearing, a reload)
-and Estimates (the face on the line, the pumping line, the tick off and on) —
-28 checks. **`check(name, fn)` in `verify.mjs` does not await: an async check
+and Estimates (the face on the line, both pumping lines, each tick off and
+on) — 33 checks. **`check(name, fn)` in `verify.mjs` does not await: an async check
 goes through `checkAsync`** (an assertion after its first await otherwise
 surfaces as a crash after "All good", or not at all).
 
