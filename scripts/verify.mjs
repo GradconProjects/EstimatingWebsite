@@ -6759,11 +6759,6 @@ await checkAsync("The ALL-IN shotcrete wall rate under CONCRETE (Boma for Grady,
   assert.match(est, /if\(pb\.vol>0 && pileBlindPumped\(d\)\)\{ const pv=withWaste\(pb\.vol,sprayWaste\); lines\.push\(baseLine\(inst,def,\{materialGroup:"Allowances",material:PUMPED_VOLUME_PRODUCT,spec:"Concrete pumping — blinding concrete to the faces of the piles",pumped:true,qty:pv,unit:"m³"/);
   assert.match(est, /data-testid="pile-blinding-pump">\$\{chk\("pileBlindPump",d\.pileBlindPump!==false,/);
   assert.ok(FULL_CATALOG.find((c) => c.key === "CONCRETE PUMPING").products.some((p) => p.name === "Pumped volume" && p.unit === "m3"), "the Estimates line is named after the Quotes row");
-  // the wall's own shotcrete is pumped too ("but the shotcrete wall concrete requires pumping too"): its own line, on unless unticked
-  assert.match(est, /function shotPumped\(d\)\{ return d\.shotPump!==false; \}/, "unset = pumped");
-  assert.match(est, /if\(vol>0 && shotPumped\(d\)\)\{ const sv=withWaste\(vol,sprayWaste\); lines\.push\(baseLine\(inst,def,\{materialGroup:"Allowances",material:PUMPED_VOLUME_PRODUCT,spec:"Concrete pumping — shotcrete wall concrete",pumped:true,qty:sv,unit:"m³"/);
-  assert.match(est, /data-testid="shot-pump">\$\{chk\("shotPump",shotPumped\(d\),/);
-  assert.ok(A.separate.some((t) => /Pumped volume of the wall/.test(t) && /pump & compressor hire is in the rate/.test(t)), "the card states the wall's pumped volume beside the rate");
   // the bridge
   const L = (over) => ({ ...estLine({}), category: "Shotcrete Wall", element: "SW1", elementId: "EL01", ...over });
   const lines = [
@@ -6771,7 +6766,6 @@ await checkAsync("The ALL-IN shotcrete wall rate under CONCRETE (Boma for Grady,
     L({ materialGroup: "Reinforcement", material: "SL82", spec: "Central mesh sheets ×1 layer(s)", unit: "m²", finalQty: 59.4 }),
     L({ materialGroup: "Base/Blinding", material: "Blinding concrete N20", spec: "Between the pile faces — flush finish behind the shotcrete", unit: "m³", finalQty: 3 }),
     L({ materialGroup: "Allowances", material: "Pumped volume", spec: "Concrete pumping — blinding concrete to the faces of the piles", unit: "m³", finalQty: 3 }),
-    L({ materialGroup: "Allowances", material: "Pumped volume", spec: "Concrete pumping — shotcrete wall concrete", unit: "m³", finalQty: 9.32 }),
   ];
   const { quote, flags } = buildImportFromEstimate({ project: {}, lines });
   const it = quote.items[0];
@@ -6779,13 +6773,12 @@ await checkAsync("The ALL-IN shotcrete wall rate under CONCRETE (Boma for Grady,
   assert.equal(it.qtys[key], 54, "the wall FACE lands on the all-in row");
   assert.ok(!cat.products.some((p) => /mpa/i.test(p.name) && Number(it.qtys[rateKey("CONCRETE", p.name, p.unit)]) > 0), "the shotcrete m³ is not priced again on a grade row");
   assert.equal(it.qtys[rateKey("CONCRETE", "Blinding concrete", "m3")], 3, "the blinding concrete on its own row");
-  assert.ok(Math.abs(it.qtys[rateKey("CONCRETE PUMPING", "Pumped volume", "m3")] - 12.32) < 1e-9, "the pumping of the blinding (3) AND of the wall shotcrete (9.32) on Pumped volume");
+  assert.equal(it.qtys[rateKey("CONCRETE PUMPING", "Pumped volume", "m3")], 3, "and its pumping on Pumped volume");
   assert.equal(it.qtys[rateKey("SQUARE MESH", "SL82", "m2")], 59.4, "the mesh still comes across — nothing is deleted");
   assert.ok(flags.some((f) => /54\.00 m² of wall face priced on the ALL-IN shotcrete rate/.test(f) && /9\.32 m³ of shotcrete mix \(not priced again\)/.test(f) && /SUBJECT TO CONFIRMATION/.test(f)), flags.join(" | "));
   assert.ok(flags.some((f) => /3\.00 m³ on CONCRETE PUMPING "Pumped volume"/.test(f) && /No pump HIRE hours were added/.test(f)), flags.join(" | "));
-  assert.ok(flags.some((f) => /9\.32 m³ on CONCRETE PUMPING "Pumped volume" \(Concrete pumping — shotcrete wall concrete\)/.test(f) && /pump & air compressor themselves are in the all-in rate/.test(f)), flags.join(" | "));
   const cost = computeElementCost(it, rates);
-  assert.ok(Math.abs(cost.categoryTotals["CONCRETE PUMPING"] - 123.2) < 1e-6, "12.32 m³ × $10");
+  assert.equal(cost.categoryTotals["CONCRETE PUMPING"], 30, "3 m³ × $10");
   assert.equal(C.shotcreteAllIn(it, rates).overlap.meshM2, 59.4, "the card will say the mesh may be bought twice");
   // a takeoff published before the line carried its face: the element's published area; with none, the grade row as before
   const older = buildImportFromEstimate({ project: {}, lines: [L({ materialGroup: "Concrete", material: "N32 concrete (shotcrete)", spec: "150mm thick, sprayed", unit: "m³", finalQty: 9.32 })], elementGeometry: { EL01: { areaM2: 54 } } });

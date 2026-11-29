@@ -7242,9 +7242,6 @@ function pileBlindGeom(d){
  * lands it on. The all-in shotcrete wall rate in Quotes does not cover this blinding or its pumping. */
 const PUMPED_VOLUME_PRODUCT="Pumped volume";
 function pileBlindPumped(d){ return d.pileBlindPump!==false; }
-/* The wall's own shotcrete is pumped too (Boma, same day: "but the shotcrete wall concrete requires pumping too"): the
- * Concrete tab's tick, ON unless unticked, emits a second "Pumped volume" line for the sprayed m³ incl. rebound. */
-function shotPumped(d){ return d.shotPump!==false; }
 function pileBlindOutText(d){
   const g=pileBlindGeom(d);
   if(!g.on) return "";
@@ -7356,7 +7353,6 @@ function renderShotWall(inst){
   let conc=`<div class="grid cols3">${F("Shotcrete strength grade (N/MPa)",inpNum("grade",d.grade===undefined?PROJECT.grade:d.grade))}${shotClassSel}${F(`Rebound / overspray waste % override (blank = ${shotEff}%)`,inpNum("concreteWasteOverride",d.concreteWasteOverride))}</div>
   <p class="small">Concrete = length × height × thickness, sprayed application — the register line carries the grade you choose (N32 / N40 / N50 shotcrete mixes are common) and the sprayed waste, which is higher than a formed pour.</p>
   <div class="grid cols3">${chk("xypex",d.xypex,"Penetron (Xypex) waterproofing additive","xypex")}</div>
-  <div data-testid="shot-pump">${chk("shotPump",shotPumped(d),"Pumped into place — include the pumping of the shotcrete concrete (its m³ incl. rebound goes to Quotes as Concrete pumping, Pumped volume)")}</div>
   <p class="small">Blinding concrete between the pile faces of a piled wall (the flush finish behind the shotcrete) a vertical blinding layer and a vertical vapour barrier to the wall face are on the <b>Blinding</b> tab.</p>`;
   let reo=`<div class="grid cols3">${F("Mesh type",selOpts("meshType",d.meshType,Object.keys(MESHTYPES).map(m=>[m,m]),true))}${F("Layers",inpNumR("meshLayers",d.meshLayers))}${chk("meshLap",d.meshLap,"Include lap allowance (%)","meshLap")}</div>
   ${layerTypeSelects(d,"meshLayers","meshType","meshLayerTypes",(f,v)=>selOpts(f,v,Object.keys(MESHTYPES).map(m=>[m,m])),"mesh type")}
@@ -7389,7 +7385,6 @@ function computeShotWall(inst,def){
   // flat % on a flat-basis takeoff, or the element's own typed override.
   let sprayWaste=concWastePct(d);
   lines.push(baseLine(inst,def,{materialGroup:"Concrete",material:`N${grade} concrete (shotcrete)`,spec:`${d.thickness}mm thick, sprayed`,faceM2:area,qty:vol,unit:"m³",waste:sprayWaste,finalQty:withWaste(vol,sprayWaste),formula:`${fmt(Lm,1)}×${fmt(Hm,1)}×${fmt(Tm,2)} (+${fmt(sprayWaste,0)}% overspray/rebound)`}));
-  if(vol>0 && shotPumped(d)){ const sv=withWaste(vol,sprayWaste); lines.push(baseLine(inst,def,{materialGroup:"Allowances",material:PUMPED_VOLUME_PRODUCT,spec:"Concrete pumping — shotcrete wall concrete",pumped:true,qty:sv,unit:"m³",waste:0,finalQty:sv,formula:`${fmt(vol,2)} m³ of shotcrete (+${fmt(sprayWaste,0)}% rebound) pumped and sprayed`,notes:"the pumped m³ of the wall's shotcrete; the shotcrete pump & air compressor are in the Quotes all-in rate"})); }
   if(d.xypex) lines.push(baseLine(inst,def,{materialGroup:"Concrete",material:"Penetron (Xypex) additive",spec:"Waterproofing admixture",qty:vol,unit:"m³",waste:0,finalQty:vol,formula:"same volume as shotcrete"}));
   // one line per DISTINCT layer material — layers can be different products
   let meshLapPct=d.meshLap?MESH_LAP_PCT:0;
