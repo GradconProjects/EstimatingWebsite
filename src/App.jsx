@@ -54,6 +54,8 @@ import ProjectFolderView from "./components/ProjectFolderView.jsx";
 import PrintQuoteReport from "./components/PrintQuoteReport.jsx";
 import ExternalQuoteReport from "./components/ExternalQuoteReport.jsx";
 import TenderQuoteReport from "./components/TenderQuoteReport.jsx";
+import { StageBand, GroupByToggle } from "./components/StageBand.jsx";
+import { elementStage, itemsByStage, computeStageTotals, stagePatch, tenderStageSync, readGroupBy, writeGroupBy, STAGE_OPTIONS } from "./lib/elementStages.js";
 import ExportExcelModal from "./components/ExportExcelModal.jsx";
 import ImportFlagsBanner from "./components/ImportFlagsBanner.jsx";
 import HandoverBanner from "./components/HandoverBanner.jsx";
@@ -238,6 +240,8 @@ export default function App() {
       [rateKey("REINFORCING ACCESSORIES", "Base 152", "bag"), 36.6, 38.4],
       [rateKey("REINFORCING ACCESSORIES", "BP1.6 Tie wire", "roll"), 5.15, 4.8],
       [rateKey("REINFORCING ACCESSORIES", "Duct Tape", "roll"), 4.5, 4.2],
+      // Shotcrete per m² of wall face: Grady's $300–350 pre margin (29 Nov 2026), top of the range — a figure typed by hand is left alone
+      [rateKey("RATE ITEMS", "Shotcrete", "m2"), 300, 350],
     ];
     const stale = fixes.filter(([key, oldSeed]) => rates[key] && rates[key].unitCost === oldSeed);
     // Subcontract "quote" rows carry NO shared figure any more (29 Sep 2026:
@@ -1119,11 +1123,21 @@ function ProjectEditor({ project, allProjects, rates: liveRates, setRates: setLi
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [basisReady, basisPush]);
   const basisOpenToken = (where) => (basisOpen.where === where ? basisOpen.n : 0);
+  // Stages on the elements (lib/elementStages.js, 29 Nov 2026 — Grady reads a job as Retention / Basement / Ground
+  // Floor …): the view (by stage or by type) is per account on this browser; the placement is the element's own
+  // `stage`, set on its card or as it is added, and the Tender Quote's stored rows move with it.
+  const stageAccount = workUser(portalUser());
+  const [groupBy, setGroupByState] = useState(() => readGroupBy(stageAccount, typeof localStorage !== "undefined" ? localStorage : null));
+  const setGroupBy = (v) => { setGroupByState(v); writeGroupBy(stageAccount, v, typeof localStorage !== "undefined" ? localStorage : null); };
+  const [addStage, setAddStage] = useState("");
+  const setElementStage = (id, key) => setQuote((q) => ({ ...q, ...stagePatch(q, id, key) }));
+  const stageGroupsOf = (group) => (groupBy === "stage" ? itemsByStage(quote, group, items) : [{ key: null, items: group }]);
   const addElement = (typeId) => {
     const type = elementTypes.find((t) => t.id === typeId);
     if (!type) return;
     const into = packages.some((p) => p.id === addInto) ? addInto : (packages[0] ? packages[0].id : "");
-    setItems((its) => [...its, into ? { ...newElementItem(type), packageId: into } : newElementItem(type)]);
+    const base = addStage ? { ...newElementItem(type), stage: addStage } : newElementItem(type);
+    setItems((its) => [...its, into ? { ...base, packageId: into } : base]);
     openPkg(into);
   };
   const updateItem = (id, next) => setItems((its) => its.map((it) => (it.id === id ? next : it)));
@@ -1641,8 +1655,9 @@ function ProjectEditor({ project, allProjects, rates: liveRates, setRates: setLi
               <button type="button" className="underline hover:text-neutral-800" onClick={() => setQuote((q) => ({ ...q, clearedNotices: restoreNotices(q.clearedNotices) }))} data-testid="notices-show-again">Show again</button>
             </div>
           )}
-          <AddElementBar onAdd={addElement} elementTypes={elementTypes} categoryOrder={categoryOrder} packages={packages} targetPackage={packages.some((p) => p.id === addInto) ? addInto : (packages[0] ? packages[0].id : "")} onTargetPackage={setAddInto} />
+          <AddElementBar onAdd={addElement} elementTypes={elementTypes} categoryOrder={categoryOrder} packages={packages} targetPackage={packages.some((p) => p.id === addInto) ? addInto : (packages[0] ? packages[0].id : "")} onTargetPackage={setAddInto} stages={STAGE_OPTIONS} targetStage={addStage} onTargetStage={setAddStage} />
           <PackagesBar packages={packages} totals={packageTotals} onAdd={addPackage} quote={quote} />
+          {items.length > 0 && <GroupByToggle value={groupBy} onChange={setGroupBy} />}
           {packages.length === 0 && (
             <ProjectGeometryPanel
               items={items}
@@ -1681,7 +1696,10 @@ function ProjectEditor({ project, allProjects, rates: liveRates, setRates: setLi
                   assumptionsTitle={`Assumptions — ${packageName(pkg)}`} assumptionsNote="What this package's figures assume. They print under the package on the quote report and reach the Tender Notes prefixed with the package's name; the project-wide assumptions stay on the Project Geometry panel above."
                 />
               )}
-              {isPkgOpen(pkg) && group.map((item) => { const idx = items.indexOf(item); return (
+              {isPkgOpen(pkg) && stageGroupsOf(group).map((sg) => { const stTotals = sg.key ? computeStageTotals(quote, sg.items, rates, quote.scope, items)[0] : null; return (
+              <div key={sg.key || "__all"} className="space-y-4" data-testid={sg.key ? "stage-group" : undefined} data-stage={sg.key || undefined}>
+              {sg.key && <StageBand stage={sg} totals={stTotals} />}
+              {sg.items.map((item) => { const idx = items.indexOf(item); return (
             <ElementCard
               key={item.id}
               item={item}
@@ -1705,7 +1723,11 @@ function ProjectEditor({ project, allProjects, rates: liveRates, setRates: setLi
               packages={packages}
               onAssignPackage={(pid) => assignPackage(item.id, pid)}
               packageColour={pkg ? packageColour(quote, pkg) : undefined}
+              stage={elementStage(item, items, quote)}
+              onStage={(key) => setElementStage(item.id, key)}
             />
+              ); })}
+              </div>
               ); })}
               {/* the package's OWN margin register — its lines, its rate; the project's register below stays whole */}
               {packages.length > 0 && pkg && isPkgOpen(pkg) && group.length > 0 && (
@@ -1781,6 +1803,7 @@ function ProjectEditor({ project, allProjects, rates: liveRates, setRates: setLi
             excludedPackages={summaryExcluded}
             onToggleSummaryPackage={toggleSummaryPackage}
             requestAdvice={requestAdvice}
+            groupBy={groupBy}
           />
         </div>
       </div>
@@ -1813,7 +1836,7 @@ function ProjectEditor({ project, allProjects, rates: liveRates, setRates: setLi
         rates={rates}
         visible={tenderQuoteOpen}
         onClose={() => setTenderQuoteOpen(false)}
-        onChange={(tenderQuote) => setQuote((q) => ({ ...q, tenderQuote }))}
+        onChange={(tenderQuote) => setQuote((q) => { const its = tenderStageSync(q.tenderQuote, tenderQuote, q.items || []); return its !== (q.items || []) && its.length ? { ...q, tenderQuote, items: its } : { ...q, tenderQuote }; })}
         onChangeAssumptions={(assumptions) => setQuote((q) => ({ ...q, assumptions }))}
         isPrintTarget={printTarget === "tender"}
       />

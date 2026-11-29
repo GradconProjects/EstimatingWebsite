@@ -454,7 +454,12 @@ export const FULL_CATALOG = [
   { key: "RATE ITEMS", weightBasis: false, scopeBucket: "always", products: [
     ["Hobbs", "m", null, 105], ["Plinths", "m2", null, 610], ["0-50mm set downs", "m", null, 20], ["51-100mm set downs", "m", null, 45],
     ["101mm-150mm setdown", "m", null, 80], ["Steps", "m", null, 200], ["Screeds", "m2", null, 120], ["Screeds (decorative)", "m2", null, 140],
-    ["Insitu Walls", "m2", null, 760], ["Stair (floor-floor)", "l/m risers", null, 682], ["Shotcrete", "m2", null, 300],
+    ["Insitu Walls", "m2", null, 760], ["Stair (floor-floor)", "l/m risers", null, 682],
+    // Shotcrete (Grady, 29 Nov 2026): "This uses special pump with air compressor etc…. So the rates are quite
+    // different. A typical shotcrete wall costs approximately $300 - $350 per m2 pre margin." His own figure for the
+    // sprayed wall per m² of face, before margin — seeded at the TOP of his range (the standing rule for an allowance
+    // stated as a range); it was $300. The name is the rate key and stays "Shotcrete".
+    { name: "Shotcrete", unit: "m2", unitCost: 350, label: "Shotcrete wall — sprayed with a shotcrete pump & air compressor (typ. $300–350 per m² of wall face, pre margin)" },
   ]},
   /* Finished pavements & concrete finishes, $/m² supply & install — Grady,
    * 13 Oct 2026, from published Melbourne contractor guides for 2026 and his

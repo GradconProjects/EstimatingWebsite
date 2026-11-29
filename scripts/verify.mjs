@@ -2937,11 +2937,11 @@ check("Tender quote itemises EVERY element of a level — one dot point each, ne
   const rates = defaultRates();
   const strip = ELEMENT_TYPES.find((t) => t.id === "strip_footings");
   const conc = FULL_CATALOG.find((c) => c.key === "CONCRETE").products[0];
-  const els = ["Piles", "Capping Beam", "Strip Footings", "RC Columns", "Shotcrete Wall", "Lift Pit"].map((n, i) => { const it = newElementItem(strip); it.label = `Basement - ${n}`; it.qtys[rateKey("CONCRETE", conc.name, conc.unit)] = 10 + i; if (i === 0) it.measureNo = 16; if (i === 1) it.measureLm = 42; return it; });
+  const els = ["Piles", "Ground Beams", "Strip Footings", "RC Columns", "Core Walls", "Lift Pit"].map((n, i) => { const it = newElementItem(strip); it.label = `Basement - ${n}`; it.qtys[rateKey("CONCRETE", conc.name, conc.unit)] = 10 + i; if (i === 0) it.measureNo = 16; if (i === 1) it.measureLm = 42; return it; });
   const seeded = seedTenderItems({ overheadPct: 0.08, contingencyPct: 0.05 }, els, rates);
   assertTrue(seeded.length === 1 && seeded[0].title === "Basement", JSON.stringify(seeded.map((s) => s.title)));
   const pts = seeded[0].points.filter(Boolean);
-  assertTrue(pts.length === 6 && !pts.some((p) => /further items|combined/.test(p)) && /^Piles — 16 no\. \/ approx\. 10 m³ concrete$/.test(pts[0]) && /^Capping Beam — approx\. 42 lm \/ approx\. 11 m³ concrete$/.test(pts[1]) && /^Lift Pit — approx\. 15 m³ concrete$/.test(pts[5]), JSON.stringify(pts));
+  assertTrue(pts.length === 6 && !pts.some((p) => /further items|combined/.test(p)) && /^Piles — 16 no\. \/ approx\. 10 m³ concrete$/.test(pts[0]) && /^Ground Beams — approx\. 42 lm \/ approx\. 11 m³ concrete$/.test(pts[1]) && /^Lift Pit — approx\. 15 m³ concrete$/.test(pts[5]), JSON.stringify(pts));
   // the Tender Quote editor shows every point (plus a spare box) and the print lists them all
   const src = fs.readFileSync(new URL("../src/components/TenderQuoteReport.jsx", import.meta.url), "utf8");
   assertTrue(!/\.slice\(0, 4\)\.map\(\(p, i\)/.test(src) && /"tender-row-spare"/.test(src) && /data-testid="reword-items"/.test(src) && /data-testid="items-wording-review"/.test(src) && /requestTenderItemsWording\(/.test(src));
@@ -2951,15 +2951,15 @@ check("Tender quote: a tender seeded earlier with a 'plus N further items' roll-
   const rates = defaultRates();
   const strip = ELEMENT_TYPES.find((t) => t.id === "strip_footings");
   const conc = FULL_CATALOG.find((c) => c.key === "CONCRETE").products[0];
-  const els = ["Piles", "Capping Beam", "Strip Footings", "RC Columns", "Shotcrete Wall"].map((n, i) => { const it = newElementItem(strip); it.label = `Basement - ${n}`; it.qtys[rateKey("CONCRETE", conc.name, conc.unit)] = 10 + i; return it; });
+  const els = ["Piles", "Ground Beams", "Strip Footings", "RC Columns", "Core Walls"].map((n, i) => { const it = newElementItem(strip); it.label = `Basement - ${n}`; it.qtys[rateKey("CONCRETE", conc.name, conc.unit)] = 10 + i; return it; });
   const quote = { overheadPct: 0.08, contingencyPct: 0.05, tenderQuote: { ...TQ.newTenderQuote(), items: [
-    { id: "a", title: "Basement", price: "$999.00 + GST", points: ["Piles — approx. 10 m³ concrete", "Capping Beam — approx. 11 m³ concrete", "Strip Footings — approx. 12 m³ concrete", "plus 2 further items — approx. 27 m³ concrete combined"] },
+    { id: "a", title: "Basement", price: "$999.00 + GST", points: ["Piles — approx. 10 m³ concrete", "Ground Beams — approx. 11 m³ concrete", "Strip Footings — approx. 12 m³ concrete", "plus 2 further items — approx. 27 m³ concrete combined"] },
     { id: "b", title: "Extras", price: "$5.00 + GST", points: ["typed by hand", "", "", ""] },
   ] } };
   assertTrue(TQ.rolledUpItems(quote.tenderQuote).map((r) => r.id).join() === "a" && TQ.ROLLUP_POINT.test("plus 1 further item"));
   const next = TQ.itemiseRolledUp(quote, els, rates);
   const a = next.items.find((i) => i.id === "a"), b = next.items.find((i) => i.id === "b");
-  assertTrue(a.price === "$999.00 + GST" && a.title === "Basement" && a.points.filter(Boolean).length === 5 && !a.points.some((p) => /further/.test(p)) && /Shotcrete Wall/.test(a.points[4]) && b.points[0] === "typed by hand" && b.price === "$5.00 + GST" && TQ.rolledUpItems(next).length === 0, JSON.stringify(next.items));
+  assertTrue(a.price === "$999.00 + GST" && a.title === "Basement" && a.points.filter(Boolean).length === 5 && !a.points.some((p) => /further/.test(p)) && /Core Walls/.test(a.points[4]) && b.points[0] === "typed by hand" && b.price === "$5.00 + GST" && TQ.rolledUpItems(next).length === 0, JSON.stringify(next.items));
   const src = fs.readFileSync(new URL("../src/components/TenderQuoteReport.jsx", import.meta.url), "utf8");
   assertTrue(/data-testid="tender-itemise"/.test(src) && /itemiseRolledUp\(/.test(src));
 });
@@ -6617,6 +6617,88 @@ check("Deepened edge beams on a slab (27 Nov 2026): the throat, its bars or mesh
   assert.equal((body.match(/part:"beam"/g) || []).length, 7, "every concrete and steel line is a beam part (kept under by-rate / by-area)");
   assert.match(body, /spec:`\$\{lead\} — throat`/); assert.match(body, /footing deepened 'D'/); assert.match(body, /blindingLine\(inst,def,c\.run\*c\.footW,c\.underMm,"concrete"/);
   assert.match(body, /LOST formwork \(left in place against the fill\)/); assert.equal((body.match(/material:"Beam formwork"/g) || []).length, 2, "both faces go through formworkLines as beam formwork (the bridge's edge rows)");
+});
+
+await check("Stages on the elements (29 Nov 2026): an element is placed under Retention / Basement / Ground Floor … on its own card, the editor and the rail fold by stage, and the Tender Quote follows", async () => {
+  const TQ = await import("../src/lib/tenderQuoteDefaults.js"); const ES = await import("../src/lib/elementStages.js");
+  const rates = defaultRates(); const conc = FULL_CATALOG.find((c) => c.key === "CONCRETE").products[0];
+  const mk = (id, typeId, label, m3) => { const it = newElementItem(ELEMENT_TYPES.find((t) => t.id === typeId)); it.id = id; it.label = label; it.qtys[rateKey("CONCRETE", conc.name, conc.unit)] = m3; return it; };
+  // Grady's own project list
+  const items = [mk("e1", "piles_bored", "BASEMENT - Piles - Bored Piers", 30), mk("e2", "shotcrete_wall", "BASEMENT - Shotcrete Retention Wall", 20), mk("e3", "screw_piles", "BASEMENT - Screw Piles", 5),
+    mk("e4", "raft_foundation", "BASEMENT - Raft/Strip/Pad Foundation", 40), mk("e5", "raft_foundation", "GROUND - SOG/SUSPENDED Raft / Mat Foundation", 60), mk("e6", "strip_footings", "GROUND - Strip Footings", 10)];
+  const quote = { items };
+  // the rule: retention on its face wins over the level in the name; a pile named with a level stays on the level
+  assert.equal(TQ.defaultStageFor(items[1], items), "retention", "BASEMENT - Shotcrete Retention Wall is retention");
+  assert.equal(TQ.defaultStageFor(mk("x", "capping_beam", "Basement Capping Beam", 5), items), "retention", "a capping beam is retention");
+  assert.equal(TQ.defaultStageFor(items[0], items), "basement", "a pile named with a level stays on that level until it is placed");
+  assert.equal(TQ.defaultStageFor(mk("y", "strip_footings", "Strip Footings - Basement", 5), items), "basement");
+  // the reading and its source
+  assert.deepEqual(ES.elementStage(items[0], items, quote), { key: "basement", title: "Basement", source: "auto" });
+  assert.deepEqual(ES.itemsByStage(quote, items, items).map((g) => [g.key, g.items.map((i) => i.id).join()]), [["retention", "e2"], ["basement", "e1,e3,e4"], ["ground", "e5,e6"]], "fixed stage order, the quote's order inside, empty stages left out");
+  const totals = ES.computeStageTotals(quote, items, rates, undefined, items);
+  assert.ok(Math.abs(totals.reduce((t, s) => t + s.cost, 0) - computeGrandTotal(items, rates)) < 1e-6, "the stage costs add up to the grand total");
+  assert.ok(totals.every((s) => s.sell > s.cost && s.count > 0));
+  // placing an element: the element's own stage, nothing else on it
+  let p = ES.stagePatch(quote, "e1", "retention");
+  assert.equal(p.items[0].stage, "retention"); assert.equal(p.tenderQuote, undefined, "no tender is created by a placement");
+  assert.deepEqual({ ...p.items[0], stage: undefined }, { ...items[0], stage: undefined }, "only the stage changes"); assert.equal(p.items[1], items[1]);
+  let q2 = { ...quote, ...p };
+  assert.deepEqual(ES.elementStage(q2.items[0], q2.items, q2), { key: "retention", title: "Retention", source: "set" });
+  assert.deepEqual(ES.itemsByStage(q2, q2.items, q2.items)[0].items.map((i) => i.id), ["e1", "e2"]);
+  assert.equal(TQ.stageForElement(q2.items[0], q2.items, { e1: "ground" }), "retention", "the element's own stage beats a tender record");
+  assert.deepEqual(ES.stagePatch(quote, "nope", "roof"), {}, "an unknown element changes nothing");
+  assert.equal(ES.stagePatch(q2, "e1", "attic").items[0].stage, undefined, "an unknown stage is Auto");
+  // the Tender Quote seeds from the placement
+  const seeded = TQ.seedTenderItems(q2, q2.items, rates);
+  assert.deepEqual(seeded.find((it) => it.stage === "retention").lines.map((l) => l.elementId), ["e1", "e2"]);
+  // a placement on a quote that HAS a tender moves the stored row with it, prices and wording untouched
+  const q3 = { ...quote, tenderQuote: { items: TQ.seedTenderItems(quote, items, rates), elementStages: {} } };
+  const rowOf = (tq, id) => { for (const it of tq.items) for (const l of it.lines) if (l.elementId === id) return { stage: it.stage, l }; return null; };
+  const before = rowOf(q3.tenderQuote, "e3");
+  p = ES.stagePatch(q3, "e3", "retention");
+  const after = rowOf(p.tenderQuote, "e3");
+  assert.equal(before.stage, "basement"); assert.equal(after.stage, "retention"); assert.equal(after.l.price, before.l.price); assert.equal(after.l.text, before.l.text);
+  assert.equal(p.tenderQuote.elementStages.e3, "retention");
+  assert.deepEqual(p.tenderQuote.items.map((it) => it.stage), ["retention", "basement", "ground"], "the stage items stay in order");
+  // back on Auto: the record is cleared and the row returns to the rule's stage
+  const q4 = { ...q3, ...p };
+  p = ES.stagePatch(q4, "e3", "");
+  assert.equal(p.items[2].stage, undefined); assert.equal(p.tenderQuote.elementStages.e3, undefined); assert.equal(rowOf(p.tenderQuote, "e3").stage, "basement");
+  // a move made ON the tender is written back to the element — only what moved
+  const moved = TQ.regroupByStage(q3.tenderQuote.items, (l) => (l.elementId === "e6" ? "external" : null));
+  const nextTq = { ...q3.tenderQuote, items: moved.items, elementStages: { ...q3.tenderQuote.elementStages, ...moved.elementStages } };
+  const synced = ES.tenderStageSync(q3.tenderQuote, nextTq, items);
+  assert.equal(synced.find((i) => i.id === "e6").stage, "external"); assert.equal(synced.filter((i) => i.stage).length, 1, "an element that did not move is left on Auto");
+  assert.equal(ES.tenderStageSync(q3.tenderQuote, q3.tenderQuote, items), items, "no move = the same array");
+  // the view: Grady's account opens on stages, everyone else on types; a choice is remembered per account
+  const store = { m: {}, getItem(k) { return k in this.m ? this.m[k] : null; }, setItem(k, v) { this.m[k] = String(v); } };
+  assert.equal(ES.readGroupBy("grady", store), "stage"); assert.equal(ES.readGroupBy("projects", store), "type"); assert.equal(ES.readGroupBy("", null), "type");
+  ES.writeGroupBy("projects", "stage", store); ES.writeGroupBy("grady", "type", store); ES.writeGroupBy("grady", "sideways", store);
+  assert.equal(ES.readGroupBy("projects", store), "stage"); assert.equal(ES.readGroupBy("grady", store), "type");
+  assert.deepEqual(ES.STAGE_OPTIONS.map((s) => s.key), TQ.TENDER_STAGES.map((s) => s.key), "the ONE stage list");
+  assert.ok(TQ.TENDER_STAGES.every((s) => /^#[0-9a-f]{6}$/.test(ES.stageColour(s.key))));
+  // wiring
+  const app = fs.readFileSync(new URL("../src/App.jsx", import.meta.url), "utf8"); const card = fs.readFileSync(new URL("../src/components/ElementCard.jsx", import.meta.url), "utf8");
+  const rail = fs.readFileSync(new URL("../src/components/QuoteSummary.jsx", import.meta.url), "utf8"); const bar = fs.readFileSync(new URL("../src/components/AddElementBar.jsx", import.meta.url), "utf8");
+  assert.match(app, /stage=\{elementStage\(item, items, quote\)\}\s*onStage=\{\(key\) => setElementStage\(item\.id, key\)\}/);
+  assert.match(app, /const setElementStage = \(id, key\) => setQuote\(\(q\) => \(\{ \.\.\.q, \.\.\.stagePatch\(q, id, key\) \}\)\);/);
+  assert.match(app, /tenderStageSync\(q\.tenderQuote, tenderQuote, q\.items \|\| \[\]\)/, "a tender move reaches the element");
+  assert.match(app, /groupBy=\{groupBy\}/); assert.match(app, /<GroupByToggle value=\{groupBy\} onChange=\{setGroupBy\} \/>/);
+  assert.match(card, /data-testid="element-stage"/); assert.match(rail, /data-testid="summary-stage"/); assert.match(rail, /groupBy === "stage" \? itemsByStage\(/); assert.match(bar, /data-testid="add-into-stage"/);
+});
+
+check("Shotcrete per m² of wall face (Grady, 29 Nov 2026: typically $300-350 pre margin, sprayed with its own pump and compressor): the RATE ITEMS row is seeded at the top of his range and a saved rate still on the old seed moves once", () => {
+  const cat = FULL_CATALOG.find((c) => c.key === "RATE ITEMS"); const row = cat.products.find((p) => p.name === "Shotcrete");
+  assert.ok(row, "the rate key keeps its name"); assert.equal(row.unit, "m2"); assert.equal(row.unitCost, 350);
+  assert.match(row.label, /\$300–350 per m² of wall face, pre margin/); assert.match(row.label, /shotcrete pump & air compressor/);
+  assert.equal(productLabel(row), row.label);
+  const key = rateKey("RATE ITEMS", "Shotcrete", "m2"); const rates = defaultRates();
+  assert.equal(rates[key].unitCost, 350);
+  const it = newElementItem(ELEMENT_TYPES.find((t) => t.id === "shotcrete_wall")); it.qtys[key] = 54;
+  assert.equal(computeElementCost(it, rates).total, 54 * 350, "54 m² of wall = $18,900 before margin");
+  assert.equal(computeElementCost(it, {}).total, 54 * 350, "an empty rates row falls back to the catalog figure");
+  const app = fs.readFileSync(new URL("../src/App.jsx", import.meta.url), "utf8");
+  assert.match(app, /\[rateKey\("RATE ITEMS", "Shotcrete", "m2"\), 300, 350\],/, "a shared rate still on $300 moves to $350; a typed figure is left alone");
 });
 
 if (process.exitCode) {

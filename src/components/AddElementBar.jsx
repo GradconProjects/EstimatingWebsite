@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Plus } from "lucide-react";
 import { CATEGORY_ORDER, ELEMENT_TYPES } from "../data/catalog.js";
 
-export default function AddElementBar({ onAdd, elementTypes = ELEMENT_TYPES, categoryOrder = CATEGORY_ORDER, packages = [], targetPackage = "", onTargetPackage }) {
+export default function AddElementBar({ onAdd, elementTypes = ELEMENT_TYPES, categoryOrder = CATEGORY_ORDER, packages = [], targetPackage = "", onTargetPackage, stages = [], targetStage = "", onTargetStage }) {
   const [sel, setSel] = useState("");
   return (
     <div className="flex items-center gap-2 bg-white border border-neutral-200 rounded-xl p-2 shadow-sm">
@@ -25,6 +25,15 @@ export default function AddElementBar({ onAdd, elementTypes = ELEMENT_TYPES, cat
           into
           <select value={targetPackage} onChange={(e) => onTargetPackage && onTargetPackage(e.target.value)} className="border border-neutral-200 rounded-lg px-2 py-2 text-sm bg-white max-w-[12rem]" aria-label="Package for the new element" data-testid="add-into-package">
             {packages.map((p) => <option key={p.id} value={p.id}>{p.name || "Package"}</option>)}
+          </select>
+        </label>
+      )}
+      {stages.length > 0 && onTargetStage && (
+        <label className="flex-none flex items-center gap-1 text-[11px] text-neutral-500" title="The stage the new element is placed under — Auto reads it from the element's name and type; it can be changed on the card">
+          under
+          <select value={targetStage} onChange={(e) => onTargetStage(e.target.value)} className="border border-neutral-200 rounded-lg px-2 py-2 text-sm bg-white max-w-[10rem]" aria-label="Stage for the new element" data-testid="add-into-stage">
+            <option value="">Auto stage</option>
+            {stages.map((s) => <option key={s.key} value={s.key}>{s.title}</option>)}
           </select>
         </label>
       )}

@@ -1403,6 +1403,82 @@ report show "Of which provisional sums (N elements) · firm work $…").
 Verify-covered; `test-provisional.mjs` proves the card, the rail and the
 print.
 
+## Stages on the elements (Retention, Basement, Ground Floor …)
+
+Grady, 29 Nov 2026: "I typically like to present my quotes and break downs as
+if it was the actual building sequence … almost each major pour forms its own
+line item" — CFA bored piles, capping beam and shotcrete walls (retention),
+basement strip + pad footings and the basement infill slab (basement), the
+ground floor pour (ground floor); Boma: "grady would love to see Retention and
+basement and super structure etc clearly and we must make it easy to place
+these elements under these categories. what we have is already ok but its just
+niche focused specific for him". `src/lib/elementStages.js` (pure,
+verify-covered). Rules:
+
+1. **The stage list is the Tender Quote's own** (`TENDER_STAGES` — Retention,
+   Basement, Lower Ground, Ground Floor, First Floor, Second Floor, Roof,
+   External Works; never a second list, `STAGE_OPTIONS` mirrors it) and **the
+   ONE record is `item.stage`** (a stage key). `elementStage(item, allItems,
+   quote)` → `{key, title, source}`: "set" (placed on the card / the Add bar),
+   "tender" (placed on the Tender Quote before the card carried a stage —
+   `tenderQuote.elementStages`), "auto" (the rule, `defaultStageFor`).
+   `stageForElement` in `tenderQuoteDefaults.js` prefers `item.stage`, so the
+   tender's seed, refresh, reword and roll-up repair honour the card.
+2. **The rule puts retention work under Retention whatever level its name
+   states** (`RETENTION_STRONG`: shotcrete, capping beam, retaining /
+   retention, soldier, sheet pile — in the label or the type's name), BEFORE
+   the level named in the label ("BASEMENT - Shotcrete Retention Wall" →
+   Retention). A pile or pier named with a level stays on that level
+   (foundation piles) — the Stage select places a retention pile.
+3. **Placing is one select.** Every card's band row 1 carries **Stage**
+   (`element-stage`, `data-stage` / `data-source`, a dot in the stage's colour
+   — `STAGE_COLOURS` / `stageColour`): the first option reads "<Stage> (auto)"
+   while the rule decides, "Auto" once it was placed. `stagePatch(quote,
+   itemId, key)` is the ONE write — `item.stage` (an unknown key or "" clears
+   it) and, when the quote HAS a Tender Quote, its `elementStages` record and
+   its stored row moved through `regroupByStage` (prices, titles and wording
+   untouched; never creates a tender). `tenderStageSync(prevTq, nextTq,
+   items)` (App's tender `onChange`) writes a move made ON the tender back to
+   `item.stage` — only for an element whose placement the edit changed. The
+   Add bar's **under** select (`add-into-stage`, "Auto stage" + the list)
+   stamps a new element's stage. A placement changes no figure.
+4. **The view is "by Stage" or "by Type"** (`GroupByToggle`, `group-by`,
+   `group-by-stage` / `group-by-type`, under the Packages bar): per account,
+   per browser (`gradcon-quote-groupby:<account>`, `readGroupBy` /
+   `writeGroupBy`) — **Grady's account opens on stages, every other account on
+   types** (`defaultGroupBy`). By stage, each package group (or the whole
+   project) folds its cards under a `StageBand` (`stage-group` / `stage-band`:
+   the title in the stage's colour, the count, direct cost and sell —
+   `computeStageTotals`, whose costs add up to the grand total) in the fixed
+   stage order — the building sequence — with the quote's own order inside
+   (`itemsByStage(quote, group, allItems)`; `quote.items` stays the ONE order,
+   the fold is a display); the Quote Summary rail folds package → stage
+   (`summary-stage`, `summary-stage-total`; prop `groupBy`) in place of
+   category → section, each element row with its margin rows as before
+   (`renderRow`). By type everything is as it was, and each card still
+   carries its Stage. The print report and the exports are unchanged — the
+   Tender Quote is the document that prints by stage.
+`verify.mjs` runs Grady's own list through the rule, the reading, the fold,
+the totals, the patch (with and without a tender), the tender sync, the view
+default and the wiring; `test-element-stages.mjs` proves the type view
+unchanged, the bands in order, the card's select moving the bored piers under
+Retention with no figure moving, an element added "under Roof", Auto, the
+Tender Quote seeded from the placement, a reload, and Grady's account opening
+on stages (19 checks).
+
+**Shotcrete is priced per m² of wall face** (Grady, same day: "This uses
+special pump with air compressor etc…. So the rates are quite different. A
+typical shotcrete wall costs approximately $300 - $350 per m2 pre margin"):
+RATE ITEMS "Shotcrete" (m², the key keeps its name; an OBJECT row whose label
+states the range) is seeded at **$350** — the top of his range, the standing
+rule — up from $300; App's one-off `fixes` list moves a shared rate still on
+$300 to $350 and leaves a figure typed by hand alone; a status-pinned project
+keeps its copy. It is Grady's own pre-margin figure for the sprayed wall, not
+a supplier's schedule: what it takes in (mesh, dowels, blinding, membrane) is
+not stated, so an element priced on this row AND on its concrete, pump and
+crew rows buys the spraying twice — the row is the way to price a shotcrete
+wall, the build-up rows are the alternative.
+
 ## Grady's trail: who typed a figure, and what is done
 
 Grady, 22 Oct 2026: "colour code Grady's inputs going forward. each time

@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, Copy, Trash2, Paperclip, X, RotateCw, ZoomIn
 import { FULL_CATALOG, LABOUR_TEMPLATES, QUOTE_SCOPES, CREW_TASKS_VER } from "../data/catalog.js";
 import { userKey, markEntry, entryTone, ENTRY_KEY, isDone, donePatch, whenLabel } from "../lib/workTrail.js";
 import { signedInUser } from "../lib/quoteVersions.js";
+import { STAGE_COLOURS as stageColours, STAGE_OPTIONS as stageOptions } from "../lib/elementStages.js";
 import { uid, money, money2, isProvisional, upgradeCrewTasks, computeElementCost, computeElementUnitRates, autoLabourQtys, labourQuantities, categoryAppliesTo, elementScope, categoryChargedUnder, scopeLabel, SCOPE_KEYS, typedQtyItem, confirmMetresPatch, lengthsToMetresPatch } from "../lib/costing.js";
 import { prefilledCells, applySteelMode, steelModeFor } from "../lib/handover.js";
 import { pdfToJpegPages } from "../lib/pdfToImages.js";
@@ -19,7 +20,7 @@ import AdditionalItems from "./AdditionalItems.jsx";
  * the quote's item order (the summary rail, the print report and the
  * export all follow it), the same order QuoteSummary's own drag edits.
  */
-export default function ElementCard({ item, rates, onChange, onRemove, onDuplicate, onLabourRateChange, onMaterialRateChange, onLibraryRateChange, onOpenLibrary, libraryNotes, onMoveUp, onMoveDown, onReorder, projectScope , handover, onPickFromDrive, rateChanges, onRfq, packages = [], onAssignPackage, packageColour }) {
+export default function ElementCard({ item, rates, onChange, onRemove, onDuplicate, onLabourRateChange, onMaterialRateChange, onLibraryRateChange, onOpenLibrary, libraryNotes, onMoveUp, onMoveDown, onReorder, projectScope , handover, onPickFromDrive, rateChanges, onRfq, packages = [], onAssignPackage, packageColour , stage, onStage }) {
   // who is typing (lib/workTrail.js): every figure entered records the
   // signed-in account, so Grady's own entries read in his colour
   const me = userKey(signedInUser());
@@ -355,6 +356,24 @@ export default function ElementCard({ item, rates, onChange, onRemove, onDuplica
                 </span>
               )}
             </div>
+            {stage && onStage && (
+              <label className="flex-none flex items-center gap-1 text-[10px] uppercase tracking-widest text-blue-400" onClick={(e) => e.stopPropagation()} title={stage.source === "auto" ? `Stage: ${stage.title} — read from the element's name and type. Choose one to place it yourself; the Quote Summary and the Tender Quote follow.` : `Stage: ${stage.title} — placed by hand. "Auto" puts it back on the rule.`}>
+                <span className="inline-block w-2.5 h-2.5 rounded-full flex-none" style={{ background: stageColours[stage.key] || "#737373" }} />
+                <span>Stage</span>
+                <select
+                  value={stage.source === "auto" ? "" : stage.key}
+                  onChange={(e) => onStage(e.target.value)}
+                  className={`bg-transparent border border-blue-800/70 hover:border-blue-600 rounded px-1 py-0 text-[10px] normal-case tracking-normal font-medium focus:outline-none focus:border-orange-400 max-w-[10rem] ${stage.source === "auto" ? "text-blue-300" : "text-white"}`}
+                  aria-label="Element stage"
+                  data-testid="element-stage"
+                  data-stage={stage.key}
+                  data-source={stage.source}
+                >
+                  <option value="">{stage.source === "auto" ? `${stage.title} (auto)` : "Auto"}</option>
+                  {stageOptions.map((s) => <option key={s.key} value={s.key}>{s.title}</option>)}
+                </select>
+              </label>
+            )}
             {packages.length > 0 && onAssignPackage && (
               <label className="flex-none flex items-center gap-1 text-[10px] uppercase tracking-widest text-blue-400" onClick={(e) => e.stopPropagation()} title="The package this element belongs to — the package sums add up to the project, and the Tender Quote can price them apart (lib/packages.js)">
                 {packageColour && <span className="inline-block w-2.5 h-2.5 rounded-full flex-none" style={{ background: packageColour }} />}

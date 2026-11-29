@@ -178,6 +178,7 @@ export function levelStage(label) {
 }
 /** Retention work named on its face — piles, piers, capping beams, shotcrete, retaining — belongs to the Retention stage whatever its catalog band (Grady's printed quote lists bored piers and the capping beam under RETENTION). */
 const RETENTION_WORD = /\b(piles?|piling|piers?|capping beams?|shotcrete|retaining|retention|soldier|anchors?|sheet pil\w*)\b/i;
+const RETENTION_STRONG = /\b(capping beams?|shotcrete|retaining|retention|soldier|sheet pil\w*)\b/i;
 const CATEGORY_STAGE = { "RETENTION & TEMPORARY WORKS": "retention", ROOF: "roof", "EXTERNAL & LANDSCAPE CONCRETE": "external", "CIVIL & INFRASTRUCTURE": "external", "POOL CONSTRUCTION": "external", "SUSPENDED STRUCTURE": "ground" };
 const LEVEL_ORDER = ["basement", "lower_ground", "ground"];
 /** The lowest building level any element of the quote names — where the
@@ -196,9 +197,14 @@ export function lowestLevel(items) {
  * ground, columns, walls, earthworks, preliminaries — on the lowest level the
  * quote names. */
 export function defaultStageFor(item, allItems, elementTypes = ELEMENT_TYPES) {
+  const type = (elementTypes || []).find((t) => t.id === (item && item.typeId));
+  // Work that is retention on its face — shotcrete, a capping beam, a retaining / retention wall — is the Retention
+  // stage even when its name also says where it stands ("BASEMENT - Shotcrete Retention Wall"; Grady's own list,
+  // 29 Nov 2026: CFA piles, capping beam and shotcrete walls are retention). Piles and piers named with a level stay
+  // on that level (foundation piles) — the card's Stage select places a retention pile.
+  if (RETENTION_STRONG.test(String((item && item.label) || "")) || (type && RETENTION_STRONG.test(type.name))) return "retention";
   const byLabel = levelStage(item && item.label);
   if (byLabel) return byLabel;
-  const type = (elementTypes || []).find((t) => t.id === (item && item.typeId));
   const byType = type ? levelStage(type.name) : null; // "Basement Slab", "Roof Beam"
   if (byType) return byType;
   const cat = String((item && item.category) || "").toUpperCase();
@@ -208,6 +214,7 @@ export function defaultStageFor(item, allItems, elementTypes = ELEMENT_TYPES) {
 }
 /** The stage a tender places an element under: the recorded decision, else the rule. */
 export function stageForElement(item, allItems, elementStages) {
+  if (item && isStageKey(item.stage)) return item.stage; // placed on the element's card / the Add bar (lib/elementStages.js)
   const rec = elementStages && item && elementStages[item.id];
   return isStageKey(rec) ? rec : defaultStageFor(item, allItems);
 }

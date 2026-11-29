@@ -3,6 +3,7 @@ import { CATEGORY_ORDER, SECTION_ORDER } from "../data/catalog.js";
 import { isDone } from "../lib/workTrail.js";
 import { computeElementCost, computeGrandTotal, computeExcludedTotals, computeProvisionalTotals, isProvisional, computeMarginLadder, money, money2, getDefaultMargin, scopeLabel, computeMarginRegister, inheritedMargin, projectMargin, pinnedMargin, marginStepsAround, elementMargin, markupFromMargin, marginFromMarkup } from "../lib/costing.js";
 import { NumInput, PctInput } from "./atoms.jsx";
+import { itemsByStage, stageColour } from "../lib/elementStages.js";
 import { itemsByPackage, hasPackages, computePackageTotals, packageName, packageColour, inkFor, packageList, itemsInPackages } from "../lib/packages.js";
 
 const pctLabel = (f) => `${Math.round((Number(f) || 0) * 1000) / 10}%`;
@@ -11,7 +12,7 @@ export default function QuoteSummary({
   items, onReorder, rates, categoryOrder = CATEGORY_ORDER, sectionOrder = SECTION_ORDER,
   gfa, setGfa, overheadPct, setOverheadPct, contingencyPct, setContingencyPct, scope,
   quote, setProjectMargin, setElementMargin, setRowMargin, setPackageMargin, requestAdvice,
-  excludedPackages = null, onToggleSummaryPackage,
+  excludedPackages = null, onToggleSummaryPackage, groupBy = "type",
 }) {
   // The rail's include ticks (Grady, 4 Nov 2026: "grand total summary on the right should have check boxes to include
   // packages in the summary or to exclude them"): an unticked package stays listed, greyed, but its elements leave the
@@ -52,52 +53,8 @@ export default function QuoteSummary({
     [grandTotal, overheadPct, contingencyPct, gfa, pm]
   );
 
-  return (
-    <div className="space-y-3">
-      <div className="rounded-xl border border-neutral-200 bg-white shadow-sm overflow-hidden">
-        <div data-band="summary" className="bg-neutral-900 text-white px-4 py-2 text-xs font-semibold uppercase tracking-wide flex items-center justify-between gap-2">
-          <span>Quote Summary</span>
-          <span className={`normal-case tracking-normal font-medium text-[11px] ${projectScope !== "both" ? "text-orange-300" : "text-neutral-400"}`} title="The project's scope — set in the editor header; an element can differ on its own card">
-            {scopeLabel(projectScope)}
-          </span>
-        </div>
-        {(excluded.materials > 0 || excluded.labour > 0) && (
-          <div className="px-4 py-1.5 text-[11px] text-orange-800 bg-orange-50 border-b border-orange-100">
-            Not charged under scope: {excluded.materials > 0 ? `materials ${money(excluded.materials)}` : ""}{excluded.materials > 0 && excluded.labour > 0 ? " · " : ""}{excluded.labour > 0 ? `labour ${money(excluded.labour)}` : ""}
-          </div>
-        )}
-        <div className="p-3 max-h-[40vh] overflow-y-auto space-y-3">
-          {groups.map(({ pkg, items: gitems }) => { const byCategory = groupCats(gitems); const pt = pkgTotals.find((t) => t.id === (pkg ? pkg.id : null)); return (
-          <div key={pkg ? pkg.id : "__unassigned"} className={`space-y-3 ${pkg && !isPkgIn(pkg.id) ? "opacity-50" : ""}`} data-testid="summary-package" data-package={pkg ? pkg.id : ""} data-included={pkg && !isPkgIn(pkg.id) ? "0" : "1"}>
-          {hasPkgs && (
-            <div>
-              <div className="flex items-center justify-between gap-2 text-[11px] font-bold uppercase tracking-widest rounded px-2 py-1" style={{ background: packageColour(quote || {}, pkg), color: inkFor(packageColour(quote || {}, pkg)) }} data-testid="summary-package-head">
-                <span className="flex items-center gap-1.5 min-w-0">
-                  {pkg && onToggleSummaryPackage && <input type="checkbox" checked={isPkgIn(pkg.id)} onChange={() => onToggleSummaryPackage(pkg.id)} className="flex-none" title={isPkgIn(pkg.id) ? "In the summary — untick to leave this package out of the grand total and the ladder" : "Left out of the summary — tick to include it"} aria-label={`Include ${packageName(pkg)} in the summary`} data-testid="summary-package-include" />}
-                  <span className="truncate">{pkg ? "Package · " : ""}{packageName(pkg)}{pkg && !isPkgIn(pkg.id) ? " · not in the summary" : ""}</span>
-                </span>
-                <span className="font-mono tabular-nums flex-none">{money2(pt ? pt.cost : 0)}</span>
-              </div>
-              {pkg && setPackageMargin && (
-                <div className="flex items-center gap-1.5 text-[11px] text-neutral-500 px-1 pt-1" data-testid="package-margin" data-package={pkg.id}>
-                  <span className="uppercase tracking-wide text-[9px] font-semibold">Package margin</span>
-                  <PctInput value={pinnedMargin(pkg.marginPct) ?? undefined} placeholder={pctLabel(pm)} onChange={(v) => setPackageMargin(pkg.id, v)} className="!w-14 !py-0 !text-[11px]" title="This package's margin — its elements inherit it unless pinned; blank = the project margin" />
-                  <span>{pinnedMargin(pkg.marginPct) != null ? "pinned" : `inherits ${pctLabel(pm)}`}</span>
-                  {pt && <span className="ml-auto font-mono tabular-nums text-neutral-700" title="Sell ex GST at this package's margins">sells {money2(pt.sell)}</span>}
-                </div>
-              )}
-            </div>
-          )}
-          {categoryOrder.filter((c) => Object.values(byCategory[c] || {}).some((rows) => rows.length)).map((category) => {
-            const sections = byCategory[category];
-            const catTotal = Object.values(sections).flat().reduce((s, r) => s + r.total, 0);
-            return (
-              <div key={category}>
-                <div className="text-[11px] uppercase tracking-widest text-neutral-600 font-bold">{category}</div>
-                {sectionOrder.filter((s) => sections[s]?.length).map((section) => (
-                  <div key={section} className="pl-2 mt-1">
-                    <div className="text-[10px] uppercase tracking-widest text-neutral-400 font-semibold">{section}</div>
-                    {sections[section].map((r) => (
+  // one element row (its cost, then its margin rows): the same under a type section and under a stage
+  const renderRow = (r) => (
                       <div key={r.item.id}>
                       <div
                         draggable={!!onReorder}
@@ -142,7 +99,67 @@ export default function QuoteSummary({
                         );
                       })()}
                       </div>
-                    ))}
+  );
+
+  return (
+    <div className="space-y-3">
+      <div className="rounded-xl border border-neutral-200 bg-white shadow-sm overflow-hidden">
+        <div data-band="summary" className="bg-neutral-900 text-white px-4 py-2 text-xs font-semibold uppercase tracking-wide flex items-center justify-between gap-2">
+          <span>Quote Summary</span>
+          <span className={`normal-case tracking-normal font-medium text-[11px] ${projectScope !== "both" ? "text-orange-300" : "text-neutral-400"}`} title="The project's scope — set in the editor header; an element can differ on its own card">
+            {scopeLabel(projectScope)}
+          </span>
+        </div>
+        {(excluded.materials > 0 || excluded.labour > 0) && (
+          <div className="px-4 py-1.5 text-[11px] text-orange-800 bg-orange-50 border-b border-orange-100">
+            Not charged under scope: {excluded.materials > 0 ? `materials ${money(excluded.materials)}` : ""}{excluded.materials > 0 && excluded.labour > 0 ? " · " : ""}{excluded.labour > 0 ? `labour ${money(excluded.labour)}` : ""}
+          </div>
+        )}
+        <div className="p-3 max-h-[40vh] overflow-y-auto space-y-3">
+          {groups.map(({ pkg, items: gitems }) => { const byCategory = groupCats(gitems); const pt = pkgTotals.find((t) => t.id === (pkg ? pkg.id : null)); return (
+          <div key={pkg ? pkg.id : "__unassigned"} className={`space-y-3 ${pkg && !isPkgIn(pkg.id) ? "opacity-50" : ""}`} data-testid="summary-package" data-package={pkg ? pkg.id : ""} data-included={pkg && !isPkgIn(pkg.id) ? "0" : "1"}>
+          {hasPkgs && (
+            <div>
+              <div className="flex items-center justify-between gap-2 text-[11px] font-bold uppercase tracking-widest rounded px-2 py-1" style={{ background: packageColour(quote || {}, pkg), color: inkFor(packageColour(quote || {}, pkg)) }} data-testid="summary-package-head">
+                <span className="flex items-center gap-1.5 min-w-0">
+                  {pkg && onToggleSummaryPackage && <input type="checkbox" checked={isPkgIn(pkg.id)} onChange={() => onToggleSummaryPackage(pkg.id)} className="flex-none" title={isPkgIn(pkg.id) ? "In the summary — untick to leave this package out of the grand total and the ladder" : "Left out of the summary — tick to include it"} aria-label={`Include ${packageName(pkg)} in the summary`} data-testid="summary-package-include" />}
+                  <span className="truncate">{pkg ? "Package · " : ""}{packageName(pkg)}{pkg && !isPkgIn(pkg.id) ? " · not in the summary" : ""}</span>
+                </span>
+                <span className="font-mono tabular-nums flex-none">{money2(pt ? pt.cost : 0)}</span>
+              </div>
+              {pkg && setPackageMargin && (
+                <div className="flex items-center gap-1.5 text-[11px] text-neutral-500 px-1 pt-1" data-testid="package-margin" data-package={pkg.id}>
+                  <span className="uppercase tracking-wide text-[9px] font-semibold">Package margin</span>
+                  <PctInput value={pinnedMargin(pkg.marginPct) ?? undefined} placeholder={pctLabel(pm)} onChange={(v) => setPackageMargin(pkg.id, v)} className="!w-14 !py-0 !text-[11px]" title="This package's margin — its elements inherit it unless pinned; blank = the project margin" />
+                  <span>{pinnedMargin(pkg.marginPct) != null ? "pinned" : `inherits ${pctLabel(pm)}`}</span>
+                  {pt && <span className="ml-auto font-mono tabular-nums text-neutral-700" title="Sell ex GST at this package's margins">sells {money2(pt.sell)}</span>}
+                </div>
+              )}
+            </div>
+          )}
+          {groupBy === "stage" ? itemsByStage(quote || {}, gitems, items).map((sg) => {
+            // by STAGE (lib/elementStages.js): Retention, Basement, Ground Floor … with each stage's subtotal
+            const rows = sg.items.map((it) => { const cost = computeElementCost(it, rates, scope); return { item: it, total: cost.total, scope: cost.scope }; });
+            const stTotal = rows.reduce((t, r) => t + r.total, 0);
+            return (
+              <div key={sg.key} data-testid="summary-stage" data-stage={sg.key}>
+                <div className="flex items-center justify-between gap-2 text-[11px] uppercase tracking-widest font-bold pl-2" style={{ color: stageColour(sg.key), borderLeft: `4px solid ${stageColour(sg.key)}` }}>
+                  <span>{sg.title}</span>
+                  <span className="font-mono tabular-nums" data-testid="summary-stage-total">{money2(stTotal)}</span>
+                </div>
+                <div className="pl-2 mt-1">{rows.map(renderRow)}</div>
+              </div>
+            );
+          }) : categoryOrder.filter((c) => Object.values(byCategory[c] || {}).some((rows) => rows.length)).map((category) => {
+            const sections = byCategory[category];
+            const catTotal = Object.values(sections).flat().reduce((s, r) => s + r.total, 0);
+            return (
+              <div key={category}>
+                <div className="text-[11px] uppercase tracking-widest text-neutral-600 font-bold">{category}</div>
+                {sectionOrder.filter((s) => sections[s]?.length).map((section) => (
+                  <div key={section} className="pl-2 mt-1">
+                    <div className="text-[10px] uppercase tracking-widest text-neutral-400 font-semibold">{section}</div>
+                    {sections[section].map(renderRow)}
                   </div>
                 ))}
                 <div className="flex justify-between text-[12px] font-semibold border-t border-neutral-100 mt-1 pt-1">
