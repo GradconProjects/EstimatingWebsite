@@ -1,9 +1,63 @@
 import { Fragment } from "react";
 import { ChevronDown, ChevronRight, Plus, X } from "lucide-react";
-import { rateKey, money2, rowRate, computeRowTotal, rowContext, columnBasis, autoSoilRemoval, autoBlindingConcrete, blindingBuildUp, isQuantityOnlyKey, autoMinimumCartage, autoConcreteSurcharge, autoEnvironmentLevy, additionalRowsFor, additionalRowTotal, autoPigmentWashout, autoSpecialistShortLoad, productLabel, visibleProducts, isBlindingProduct, blindingIncluded, catalogRate, isUnconfirmedStockRow } from "../lib/costing.js";
-import { SPECIALIST_CONCRETE_KEY } from "../data/catalog.js";
+import { rateKey, money2, rowRate, computeRowTotal, rowContext, columnBasis, autoSoilRemoval, autoBlindingConcrete, blindingBuildUp, isQuantityOnlyKey, autoMinimumCartage, autoConcreteSurcharge, autoEnvironmentLevy, additionalRowsFor, additionalRowTotal, autoPigmentWashout, autoSpecialistShortLoad, productLabel, visibleProducts, isBlindingProduct, blindingIncluded, catalogRate, isUnconfirmedStockRow, shotcreteAllIn } from "../lib/costing.js";
+import { SPECIALIST_CONCRETE_KEY, SHOTCRETE_ALLIN } from "../data/catalog.js";
 import { NumInput, CommitNumInput } from "./atoms.jsx";
 import { validityState, validityLabel, formatValidUntil } from "../lib/rateValidity.js";
+
+/** Under the all-in shotcrete wall rate: what the one figure covers (the guide build-up, the inclusions, the
+ * exclusions) and, once the row is priced, what else on the element the rate already allows for. */
+function ShotcreteAllInNote({ info, colSpan }) {
+  const A = SHOTCRETE_ALLIN;
+  const o = info && info.overlap;
+  const also = o ? [
+    o.mixM3 > 0 ? `${Math.round(o.mixM3 * 100) / 100} m³ of concrete mix` : null,
+    o.meshM2 > 0 ? `${Math.round(o.meshM2 * 100) / 100} m² of sheet mesh` : null,
+    o.rateSteel ? "steel by rate (kg/m³)" : null,
+    o.bars ? "bar / trench-mesh rows" : null,
+  ].filter(Boolean) : [];
+  return (
+    <tr className="border-t border-neutral-100 bg-neutral-50/70" data-testid="shotcrete-allin-note">
+      <td colSpan={colSpan} className="px-3 py-1.5 text-[11px] leading-snug text-neutral-600">
+        <div>
+          One rate for the whole sprayed wall, per m² of wall <b>face</b>, before margin: mix and rebound, the shotcrete pump &amp; air compressor, nozzleman and labour, surface prep, trimming, mobilisation, curing — and the wall&rsquo;s mesh, fixing and spacers <b>subject to confirmation</b>.
+        </div>
+        {also.length > 0 && (
+          <div className="mt-1 rounded border border-amber-300 bg-amber-50 px-2 py-1 text-amber-900" data-testid="shotcrete-allin-overlap">
+            This element also prices {also.join(", ")}. The all-in rate already allows for the mix and the wall&rsquo;s reinforcement (subject to confirmation) — remove what it covers, or the wall buys it twice. Dowels into the piers, starters and the blinding are outside the rate and stay.
+          </div>
+        )}
+        <details className="mt-1" data-testid="shotcrete-allin-covers">
+          <summary className="cursor-pointer font-semibold text-neutral-700 select-none">What this rate covers — the ${A.total}/m² guide build-up, inclusions and exclusions</summary>
+          <div className="mt-1.5 grid gap-x-6 gap-y-2 md:grid-cols-3">
+            <div>
+              <div className="font-semibold text-neutral-700">Indicative build-up ($/m²)</div>
+              <table className="w-full">
+                <tbody>
+                  {A.buildUp.map(([name, amt]) => (
+                    <tr key={name}><td className="pr-2">{name}</td><td className="text-right font-mono tabular-nums">${amt}</td></tr>
+                  ))}
+                  <tr className="border-t border-neutral-300 font-semibold"><td className="pr-2">Total direct cost</td><td className="text-right font-mono tabular-nums" data-testid="shotcrete-allin-total">${A.total}</td></tr>
+                </tbody>
+              </table>
+              <div className="mt-1 text-neutral-500">{A.basis}. Typical range ${A.range[0]}–{A.range[1]}; the row is seeded at the top of the range and edited in Rates.</div>
+            </div>
+            <div>
+              <div className="font-semibold text-neutral-700">Expected inclusions</div>
+              <ul className="list-disc pl-4">{A.inclusions.map((t) => <li key={t}>{t}</li>)}</ul>
+              <div className="mt-1 font-semibold text-neutral-700">Priced beside the rate</div>
+              <ul className="list-disc pl-4">{A.separate.map((t) => <li key={t}>{t}</li>)}</ul>
+            </div>
+            <div>
+              <div className="font-semibold text-neutral-700">Recommended exclusions</div>
+              <ul className="list-disc pl-4">{A.exclusions.map((t) => <li key={t}>{t}</li>)}</ul>
+            </div>
+          </div>
+        </details>
+      </td>
+    </tr>
+  );
+}
 
 /** "valid to 30 Sep" beside a time-limited rate — grey while current, amber
  * in the last fortnight, red once it has lapsed (see lib/rateValidity.js). */
@@ -151,6 +205,7 @@ export default function CategoryBlock({ cat, item, rates, onQtyChange, onStockBa
                   <tr className={`border-t border-neutral-100 ${filled ? "bg-orange-50/40" : ""}`}>
                     <td className="px-3 py-1 text-neutral-700">
                       {productLabel(p)}{p.legacy && <span className="ml-1 text-[10px] text-neutral-400">retired</span>}
+                      {p.allIn && <span className="ml-1.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-700" data-testid="allin-tag" title="One rate for the whole sprayed wall — enter the wall face area in m²">all-in · m² of wall face</span>}
                       {onBlindingBand && <span className="ml-1.5 text-[10px] font-semibold uppercase tracking-wide text-neutral-500" title={`The BLINDING band above prices its build-up (${blindAuto.qty} m³ at ${money2(blindAuto.unitCost)}/m³ = ${money2(blindAuto.total)}). Type a figure here only to price blinding by hand instead — it replaces the band's build-up.`} data-testid="blinding-on-band">on the BLINDING band — {blindAuto.qty} m³</span>}
                       {isBlindingProduct(cat, p) && qty > 0 && blindingIncluded(item) && blindingBuildUp(item).m3 > 0 && <span className="ml-1.5 text-[10px] font-semibold uppercase tracking-wide text-amber-700" title="A figure typed here replaces the BLINDING band's build-up — the band's m³ is not charged while this row is typed" data-testid="blinding-typed-override">typed — replaces the band's build-up</span>}
                       {blindingOut && qty > 0 && <span className="ml-1.5 text-[10px] font-semibold uppercase tracking-wide text-neutral-500" title="Tick 'Add blinding' on the crew sheet to charge it" data-testid="blinding-not-added">not added — crew sheet</span>}
@@ -305,6 +360,7 @@ export default function CategoryBlock({ cat, item, rates, onQtyChange, onStockBa
                       )}
                     </td>
                   </tr>
+                  {p.allIn === "shotcrete" && <ShotcreteAllInNote info={shotcreteAllIn(item, rates)} colSpan={99} />}
                   </Fragment>
                 );
               })}

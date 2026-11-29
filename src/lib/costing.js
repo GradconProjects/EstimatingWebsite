@@ -302,6 +302,10 @@ const CONCRETE_CHARGE_MATCH = (name) =>
 /** …plus additives, whose m³ mirrors the mix and would double-count volume. */
 const CONCRETE_FEE_MATCH = (name) => CONCRETE_CHARGE_MATCH(name) || /additive/i.test(name);
 
+/** A CONCRETE-band row measured in m³ is concrete poured; a row in any other unit (the all-in shotcrete wall rate, per
+ * m² of wall face) is a price, never a volume — no delivery fee, no crew pour and no kg/m³ steel is worked off it. */
+export const isPouredM3 = (p) => !!p && p.unit === "m3";
+
 /** The element's real poured volume: concrete mixes and blinding, with the
  * fee rows and additives (whose m³ mirrors the mix) excluded. */
 function pouredVolume(item) {
@@ -309,6 +313,7 @@ function pouredVolume(item) {
   let vol = 0;
   cat.products.forEach((p) => {
     if (CONCRETE_FEE_MATCH(p.name)) return;
+    if (!isPouredM3(p)) return; // an all-in $/m² row (the shotcrete wall rate) is not poured volume
     if (isBlindingProduct(cat, p) && !blindingIncluded(item)) return; // left out on the crew sheet — no cartage, surcharge or levy on it
     const typed = item.qtys[rateKey(cat.key, p.name, p.unit)];
     if (isBlindingProduct(cat, p) && (typed === undefined || typed === "")) { const bu = blindingBuildUp(item); vol += bu.m3; return; } // the crew sheet's build-up is poured blinding too
@@ -653,7 +658,7 @@ export function computeElementCost(item, rates, projectScope) {
         const rowTotal = computeRowTotal(cat, rate, qty, ctx);
         if (isBlindingProduct(cat, p) && !blindingIn) { excludedBlinding += rowTotal; return; } // blinding left out on the crew sheet: typed, not charged
         catTotal += rowTotal;
-        if (cat.key === "CONCRETE" && !CONCRETE_CHARGE_MATCH(p.name)) concreteQty += qty; // the delivery fees are $/m³ charges, not poured volume
+        if (cat.key === "CONCRETE" && !CONCRETE_CHARGE_MATCH(p.name) && isPouredM3(p)) concreteQty += qty; // the delivery fees are $/m³ charges, not poured volume; nor is a $/m² all-in row
         if (cat.key === SPECIALIST_CONCRETE_KEY && p.unit === "m3" && !SPECIALIST_FEE_MATCH(p.name, p.unit)) concreteQty += qty; // VicMix mix is poured concrete too
       }
     });
@@ -1014,6 +1019,7 @@ export function labourQuantities(item, rates) {
       const qty = Number(item.qtys[rateKey(cat.key, p.name, p.unit)]) || 0;
       if (qty <= 0) return;
       if (isBlindingProduct(cat, p)) { if (blindingIn) { blindingM3 += qty; concreteM3 += qty; } }
+      else if (cat.key === "CONCRETE" && !isPouredM3(p)) { /* an all-in $/m² row (the shotcrete wall rate): priced, never poured by the crew sheet */ }
       else if (cat.key === "CONCRETE" && !SURCHARGE_PRODUCT_MATCH.test(p.name)) concreteM3 += qty; // the surcharge row is a fee, not poured volume
       else if (cat.key === SPECIALIST_CONCRETE_KEY) { if (p.unit === "m3" && !SPECIALIST_FEE_MATCH(p.name, p.unit)) concreteM3 += qty; } // VicMix mix pours like any concrete
       else if (cat.key === "FORMWORK" && p.unit === "m2") formworkM2 += qty;
@@ -1282,7 +1288,42 @@ export function isLegacyProduct(p) {
 /** The products a band SHOWS for this element: every current product, plus a
  * retired one only while the element still holds a quantity on it. */
 export function visibleProducts(cat, item) {
-  return (cat.products || []).filter((p) => !isLegacyProduct(p) || (item && item.qtys && item.qtys[rateKey(cat.key, p.name, p.unit)] !== "" && item.qtys[rateKey(cat.key, p.name, p.unit)] != null));
+  const held = (p) => !!(item && item.qtys && item.qtys[rateKey(cat.key, p.name, p.unit)] !== "" && item.qtys[rateKey(cat.key, p.name, p.unit)] != null);
+  const list = (cat.products || []).filter((p) => (!isLegacyProduct(p) && productAppliesTo(p, item)) || held(p));
+  // a row made for this kind of element heads its band (the all-in shotcrete rate on a shotcrete wall's CONCRETE band)
+  return list.some((p) => p.onlyFor) ? [...list.filter((p) => p.onlyFor), ...list.filter((p) => !p.onlyFor)] : list;
+}
+/** A row made for ONE kind of element (`onlyFor` on the catalog row — today "shotcrete": the all-in shotcrete wall
+ * rate under CONCRETE) is listed only on that kind; every other row is on every element (rule 1). A row that already
+ * holds a quantity is always listed (visibleProducts), so it can never carry money nobody sees. */
+const ONLY_FOR = {
+  shotcrete: (item) => /shotcrete/i.test(`${(item && item.typeId) || ""} ${(item && item.label) || ""}`),
+};
+export function productAppliesTo(p, item) {
+  if (!p || !p.onlyFor) return true;
+  const test = ONLY_FOR[p.onlyFor];
+  return test ? test(item) : true;
+}
+export const isShotcreteElement = (item) => ONLY_FOR.shotcrete(item);
+
+/** The all-in shotcrete wall rate on this element: its row, quantity and money, and what ELSE the element prices that
+ * the rate already allows for (`overlap`) — concrete mix m³ (never the blinding or a fee), sheet mesh, steel by rate,
+ * bar and trench-mesh rows. Mix and mesh are plainly inside the rate; bars may be the dowels and starters the rate
+ * leaves out, so they are named apart (`bars`) for the estimator to judge. Null when the row holds nothing. */
+export function shotcreteAllIn(item, rates) {
+  const cat = FULL_CATALOG.find((c) => c.key === "CONCRETE");
+  const prod = cat && cat.products.find((p) => p.allIn === "shotcrete");
+  if (!prod || !item) return null;
+  const key = rateKey(cat.key, prod.name, prod.unit);
+  const qty = Number((item.qtys || {})[key]) || 0;
+  if (!(qty > 0)) return null;
+  const rate = rowRate(item, rates, key, catalogRate(prod));
+  const sumOf = (catKey, keep) => { const c = FULL_CATALOG.find((x) => x.key === catKey); let t = 0; if (c) c.products.forEach((p) => { if (keep && !keep(c, p)) return; t += Number(item.qtys[rateKey(c.key, p.name, p.unit)]) || 0; }); return t; };
+  const mixM3 = sumOf("CONCRETE", (c, p) => isPouredM3(p) && !CONCRETE_FEE_MATCH(p.name) && !isBlindingProduct(c, p));
+  const meshM2 = sumOf("SQUARE MESH");
+  const rateSteel = sumOf("REINFORCEMENT BY RATE") > 0;
+  const bars = sumOf("PROCESSED BAR") > 0 || sumOf("STOCK BAR") > 0 || sumOf("TRENCH MESH") > 0;
+  return { key, qty, unitCost: rate.unitCost ?? 0, total: qty * (rate.unitCost ?? 0), overlap: { mixM3, meshM2, rateSteel, bars, any: mixM3 > 0 || meshM2 > 0 || rateSteel || bars } };
 }
 export function isProvisional(item) {
   return !!(item && item.provisional);

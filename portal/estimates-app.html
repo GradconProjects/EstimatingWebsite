@@ -7236,11 +7236,18 @@ function pileBlindGeom(d){
   return {on, D, L, H, N, lenTyped, heightTyped, strip, piles, plan, ready, missing,
     avgMm: L>0? plan/L*1000 : 0, centresMm: N>0? L/N*1000 : 0, vol: ready? plan*H : 0, over: ready && N*D>L*1.001};
 }
+/* The blinding between the pile faces is PUMPED into place (Boma, 29 Nov 2026: "state and include the pumping for the
+ * blinding concrete to the faces of the piles"). The tick is ON unless it was unticked (unset = on), and the wall then
+ * carries ONE "Pumped volume" line for the blinding's final m³ — named after the Quotes CONCRETE PUMPING row the bridge
+ * lands it on. The all-in shotcrete wall rate in Quotes does not cover this blinding or its pumping. */
+const PUMPED_VOLUME_PRODUCT="Pumped volume";
+function pileBlindPumped(d){ return d.pileBlindPump!==false; }
 function pileBlindOutText(d){
   const g=pileBlindGeom(d);
   if(!g.on) return "";
   if(!g.ready) return `Type ${g.missing.join(", ")} — nothing is priced for the blinding until then.`;
   return `${fmt(g.L,2)} m of wall × ${fmt(g.H,2)} m high · ${g.N} piles Ø${fmt(g.D*1000,0)} at ${fmt(g.centresMm,0)} mm centres → average ${fmt(g.avgMm,0)} mm thick · ${fmt(g.vol,2)} m³ net`
+    + (g.vol>0? (pileBlindPumped(d)? " · pumping included" : " · pumping NOT included") : "")
     + (g.over? ` — ${g.N} × Ø${fmt(g.D*1000,0)} is ${fmt(g.N*g.D,2)} m of pile on a ${fmt(g.L,2)} m wall: check the number of piles or the length` : "");
 }
 function pileBlindSection(d){
@@ -7253,6 +7260,7 @@ function pileBlindSection(d){
    ${F("Height blinded (mm, blank = the wall height)",inpNum("pileBlindHeightMm",d.pileBlindHeightMm))}
    ${F(`Blinding grade (N, blank = N${blindGradeDefault()})`,inpNum("pileBlindGrade",d.pileBlindGrade))}
   </div>
+  <div data-testid="pile-blinding-pump">${chk("pileBlindPump",d.pileBlindPump!==false,"Pumped into place — include the pumping of this blinding concrete (its m³ goes to Quotes as Concrete pumping, Pumped volume)")}</div>
   <p class="small" data-testid="pile-blinding-out" data-pileblind-out style="font-weight:600">${pileBlindOutText(d)}</p>
   <p class="small">Volume = (wall length × pile diameter ÷ 2 − number of piles × π × diameter² ÷ 8) × height: the fill from the pile centreline out to the plane across the pile faces, less the piles themselves. Count EVERY pile in the length (the reinforced and the mass-concrete ones alike). The shotcrete stays its own thickness measured from that plane; this line takes the wall's concrete waste class, because the piles are never perfectly in line.</p></div></div>`;
 }
@@ -7376,7 +7384,7 @@ function computeShotWall(inst,def){
   // (Rates Library, 15% seed; was a hard 20% before 2 Oct 2026), the project's
   // flat % on a flat-basis takeoff, or the element's own typed override.
   let sprayWaste=concWastePct(d);
-  lines.push(baseLine(inst,def,{materialGroup:"Concrete",material:`N${grade} concrete (shotcrete)`,spec:`${d.thickness}mm thick, sprayed`,qty:vol,unit:"m³",waste:sprayWaste,finalQty:withWaste(vol,sprayWaste),formula:`${fmt(Lm,1)}×${fmt(Hm,1)}×${fmt(Tm,2)} (+${fmt(sprayWaste,0)}% overspray/rebound)`}));
+  lines.push(baseLine(inst,def,{materialGroup:"Concrete",material:`N${grade} concrete (shotcrete)`,spec:`${d.thickness}mm thick, sprayed`,faceM2:area,qty:vol,unit:"m³",waste:sprayWaste,finalQty:withWaste(vol,sprayWaste),formula:`${fmt(Lm,1)}×${fmt(Hm,1)}×${fmt(Tm,2)} (+${fmt(sprayWaste,0)}% overspray/rebound)`}));
   if(d.xypex) lines.push(baseLine(inst,def,{materialGroup:"Concrete",material:"Penetron (Xypex) additive",spec:"Waterproofing admixture",qty:vol,unit:"m³",waste:0,finalQty:vol,formula:"same volume as shotcrete"}));
   // one line per DISTINCT layer material — layers can be different products
   let meshLapPct=d.meshLap?MESH_LAP_PCT:0;
@@ -7439,6 +7447,7 @@ function computeShotWall(inst,def){
     else {
       const bg=num(d.pileBlindGrade)>0? num(d.pileBlindGrade) : blindGradeDefault();
       if(pb.vol>0) lines.push(baseLine(inst,def,{materialGroup:"Base/Blinding",material:`Blinding concrete N${bg}`,spec:"Between the pile faces — flush finish behind the shotcrete",shotFace:true,qty:pb.vol,unit:"m³",waste:sprayWaste,finalQty:withWaste(pb.vol,sprayWaste),formula:`(${fmt(pb.L,2)} m × Ø${fmt(pb.D*1000,0)}÷2 − ${pb.N} piles × π×Ø²÷8) × ${fmt(pb.H,2)} m high (+${fmt(sprayWaste,0)}% waste)`,notes:`${pb.N} piles Ø${fmt(pb.D*1000,0)} at ${fmt(pb.centresMm,0)} mm centres over ${fmt(pb.L,2)} m — average ${fmt(pb.avgMm,0)} mm thick`}));
+      if(pb.vol>0 && pileBlindPumped(d)){ const pv=withWaste(pb.vol,sprayWaste); lines.push(baseLine(inst,def,{materialGroup:"Allowances",material:PUMPED_VOLUME_PRODUCT,spec:"Concrete pumping — blinding concrete to the faces of the piles",pumped:true,qty:pv,unit:"m³",waste:0,finalQty:pv,formula:`${fmt(pb.vol,2)} m³ of blinding (+${fmt(sprayWaste,0)}%) pumped into place`,notes:"the pumped m³ of the pile-face blinding; pump hire hours are priced in Quotes"})); }
       if(pb.over) warnings.push({text:`Blinding between the pile faces: ${pb.N} piles of Ø${fmt(pb.D*1000,0)} are ${fmt(pb.N*pb.D,2)} m of pile on a ${fmt(pb.L,2)} m wall — the piles overlap, so the fill is understated${pb.vol>0?"":" (it prices nothing)"}. Check the number of piles or the wall length.`,section:"blind",level:"sanity"});
     }
   }

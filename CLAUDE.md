@@ -1479,6 +1479,81 @@ not stated, so an element priced on this row AND on its concrete, pump and
 crew rows buys the spraying twice — the row is the way to price a shotcrete
 wall, the build-up rows are the alternative.
 
+**The rate now sits under CONCRETE, on shotcrete elements only, and is ALL-IN**
+(Boma, 29 Nov 2026: "lets code in this rate under concrete for shotcrete only
+as it seems to cover everything shotcrete and when hes asked, i will delete
+the rebars etc also state and include the pumping for the blinding concrete to
+the faces of the piles", with a rate build-up as the guide). Rules:
+- **The row**: CONCRETE "Shotcrete wall — all-in rate" (m², `allIn:
+  "shotcrete"`, `onlyFor: "shotcrete"`; `SHOTCRETE_ALLIN_PRODUCT`), seeded
+  **$350** — the top of Grady's $300–350, the standing rule; the label states
+  the range and the $325 guide build-up. It is the LAST catalog row of the
+  band (code that reads the band's first rows as mixes is unaffected). The
+  RATE ITEMS "Shotcrete" row is `legacy: true` from the same day (a quantity
+  already on it still costs and shows there, marked retired). The catalog is
+  441 products.
+- **`onlyFor` is a ROW-level exception to rule 1** (the band stays on every
+  card): `productAppliesTo(p, item)` — today the one test, "shotcrete": the
+  element's type id or its name says shotcrete — and `visibleProducts(cat,
+  item)` lists such a row only on that kind of element, FIRST in its band,
+  and ALWAYS wherever it already holds a quantity (costing prices every row
+  with a quantity, so there is never money nobody sees).
+- **It is m², never poured m³**: `isPouredM3(p)` (a CONCRETE row in m³) is
+  the ONE test `pouredVolume`, `concreteQty` and `labourQuantities` apply — no
+  Holcim fee, no crew pour, no kg/m³ steel and no $/m³ is worked off the
+  all-in row. The blinding concrete typed beside it is poured as always. The
+  band's scope rule is unchanged (a supply band: not charged under a
+  labour-only scope).
+- **What it covers is stated on the card**: `SHOTCRETE_ALLIN` in `catalog.js`
+  — the basis (150 mm thick reinforced wall, reasonable access, sufficient
+  quantities, direct cost per m² of face before margin), the ten-component
+  build-up summing to $325 (mix 55, wastage and rebound 10, reinforcement
+  supply 45 and installation 30, pump and air compressor 45, nozzleman and
+  labour 65, surface preparation 15, trimming and finishing 25, mobilisation
+  20, consumables and curing 15), the eight expected inclusions, the nine
+  recommended exclusions, and `separate` (the pile-face blinding and its
+  pumping are priced beside the rate). The build-up is a GUIDE to the one
+  figure, never priced rows. `ShotcreteAllInNote` in `CategoryBlock` prints a
+  line under the row (`shotcrete-allin-note`), the row's tag (`allin-tag`) and
+  a fold (`shotcrete-allin-covers`, `shotcrete-allin-total`).
+- **Reinforcement is "subject to confirmation" — nothing is deleted.**
+  `shotcreteAllIn(item, rates)` → `{qty, unitCost, total, overlap: {mixM3,
+  meshM2, rateSteel, bars, any}}` names what ELSE the element prices that the
+  rate allows for (concrete mix m³ — never the blinding or a fee — sheet mesh,
+  steel by rate, bar / trench-mesh rows) and the card shows it in amber
+  (`shotcrete-allin-overlap`: "remove what it covers, or the wall buys it
+  twice"; dowels into the piers, starters and blinding stay). The estimator
+  removes the rows once Grady confirms; no code removes them.
+- **The bridge** (`estimateImport.js`): an Estimates Shotcrete Wall's sprayed
+  Concrete line lands on the all-in row as the wall FACE (the line's own
+  `faceM2`, tagged by `computeShotWall`; else the element's published area,
+  for a takeoff published earlier) and its m³ is NOT priced again on a grade
+  row; with no face anywhere it falls to the grade row as before. One flag
+  states the face, the m³ covered and that the mesh / bar rows came across as
+  measured.
+- **Pumping of the blinding to the pile faces** (Estimates, the Shotcrete
+  Wall's Blinding tab): the tick `pileBlindPump` under the pile-face fill
+  (`pile-blinding-pump`; UNSET = ON, `pileBlindPumped(d)`) emits ONE
+  `Allowances` m³ line "Pumped volume" (`PUMPED_VOLUME_PRODUCT` — the Quotes
+  CONCRETE PUMPING row's name verbatim; spec "Concrete pumping — blinding
+  concrete to the faces of the piles"; the blinding's FINAL m³), and the
+  result line reads "pumping included" / "pumping NOT included". A wall saved
+  with pile-face blinding before this gains the line (the review status flags
+  it). The bridge lands it on CONCRETE PUMPING "Pumped volume" ($10/m³, the
+  per-m³ charge) and flags that NO pump hire hours were added — add the pump
+  on that band if a separate pump places the blinding. The vertical blinding
+  to the wall face carries no pumping line.
+`verify.mjs` pins the row, the guide's figures, the visibility rule, the
+costing (54 m² = $18,900 and nothing else, no m³, no fees, no crew pour),
+the overlap reading, the Estimates source and the bridge (face, no grade row,
+blinding, pumping, an older takeoff, no face, a concrete wall untouched);
+`test-shotcrete-allin.mjs` proves the card (first row on the wall, absent on
+a slab, $18,900, the fold, the overlap warning and its clearing, a reload)
+and Estimates (the face on the line, the pumping line, the tick off and on) —
+28 checks. **`check(name, fn)` in `verify.mjs` does not await: an async check
+goes through `checkAsync`** (an assertion after its first await otherwise
+surfaces as a crash after "All good", or not at all).
+
 ## Grady's trail: who typed a figure, and what is done
 
 Grady, 22 Oct 2026: "colour code Grady's inputs going forward. each time

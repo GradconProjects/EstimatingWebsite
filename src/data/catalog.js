@@ -357,6 +357,15 @@ export const FULL_CATALOG = [
     // Blinding is normally a low-strength unreinforced mix — seeded at the same rate as 15 mpa
     // (the lowest plain mix already in this catalog) rather than inventing a new price point.
     ["Blinding concrete", "m3", null, 196.5],
+    // The ALL-IN shotcrete wall rate (Boma for Grady, 29 Nov 2026: "lets code in this rate under concrete for shotcrete
+    // only as it seems to cover everything shotcrete"). Per m² of wall FACE, pre margin; shown ONLY on shotcrete
+    // elements (`onlyFor`, read by visibleProducts) — a row that still carries a quantity is shown wherever it sits. It is the LAST catalog row (code that reads the band's first rows as mixes is
+    // unaffected) and visibleProducts lists it FIRST on a shotcrete card.
+    // Grady's range is $300–350; seeded at the TOP (the standing rule). What it covers — the $325 build-up for a
+    // 150 mm wall, the inclusions and the exclusions — is SHOTCRETE_ALLIN below, printed on the card under the row.
+    // It is m², never poured m³: no Holcim fee, no crew pour, no kg/m³ steel is worked off it.
+    { name: "Shotcrete wall — all-in rate", unit: "m2", unitCost: 350, onlyFor: "shotcrete", allIn: "shotcrete",
+      label: "Shotcrete wall — ALL-IN rate per m² of wall face (typ. $300–350 pre margin; build-up $325 for a 150 mm wall)" },
   ]},
   /* J. King concrete pumping schedule. `minQty` is the contract MINIMUM
    * billed quantity — a 4-hour-minimum pump costs 4 hours even if it's on
@@ -459,7 +468,9 @@ export const FULL_CATALOG = [
     // different. A typical shotcrete wall costs approximately $300 - $350 per m2 pre margin." His own figure for the
     // sprayed wall per m² of face, before margin — seeded at the TOP of his range (the standing rule for an allowance
     // stated as a range); it was $300. The name is the rate key and stays "Shotcrete".
-    { name: "Shotcrete", unit: "m2", unitCost: 350, label: "Shotcrete wall — sprayed with a shotcrete pump & air compressor (typ. $300–350 per m² of wall face, pre margin)" },
+    // RETIRED the same day: the rate now sits under CONCRETE on shotcrete elements ("Shotcrete wall — all-in rate").
+    // A quantity already on this row still costs and still shows there, marked retired.
+    { name: "Shotcrete", unit: "m2", unitCost: 350, legacy: true, label: "Shotcrete wall — sprayed with a shotcrete pump & air compressor (typ. $300–350 per m² of wall face, pre margin)" },
   ]},
   /* Finished pavements & concrete finishes, $/m² supply & install — Grady,
    * 13 Oct 2026, from published Melbourne contractor guides for 2026 and his
@@ -974,6 +985,56 @@ export const FULL_CATALOG = [
     ? (([name, unit, unitWeight, unitCost, sheetArea, barLength, minQty]) => ({ name, unit, unitWeight, unitCost, sheetArea, barLength, minQty }))(p)
     : { unitWeight: null, sheetArea: undefined, barLength: undefined, minQty: undefined, ...p }),
 }));
+
+/* ---------- The all-in shotcrete wall rate: what it covers ----------
+ * Boma's guide for Grady's figure, 29 Nov 2026 — an INDICATIVE build-up for a 150 mm thick reinforced shotcrete wall
+ * with reasonable access and sufficient quantities, direct cost per m² of wall face before margin. It is a guide to
+ * what the one rate allows for, never a set of priced rows: the CONCRETE "Shotcrete wall — all-in rate" row carries
+ * the money. The reinforcement allowance is SUBJECT TO CONFIRMATION (Grady is being asked) — until it is confirmed the
+ * wall's measured mesh and bar rows are left on the element and the card says they may be bought twice. */
+export const SHOTCRETE_ALLIN_PRODUCT = "Shotcrete wall — all-in rate";
+export const SHOTCRETE_ALLIN = {
+  basis: "150 mm thick reinforced shotcrete wall, reasonable access, sufficient quantities — direct cost per m² of wall face, before margin",
+  range: [300, 350],
+  buildUp: [
+    ["Specialist shotcrete concrete mix", 55],
+    ["Concrete wastage and rebound", 10],
+    ["Reinforcement supply", 45],
+    ["Reinforcement installation", 30],
+    ["Shotcrete pump and air compressor", 45],
+    ["Specialist nozzleman and labour", 65],
+    ["Surface preparation", 15],
+    ["Trimming and finishing", 25],
+    ["Mobilisation and demobilisation", 20],
+    ["Consumables and curing", 15],
+  ],
+  total: 325,
+  inclusions: [
+    "Supply of the specified shotcrete mix",
+    "Specialist shotcrete pump, air compressor, hoses and nozzle",
+    "Reinforcement mesh, fixing and spacers — subject to confirmation",
+    "Spraying, compaction and rebound wastage",
+    "Basic surface preparation",
+    "Screeding, trimming and a standard shotcrete finish",
+    "Equipment mobilisation and cleaning",
+    "Standard concrete curing",
+  ],
+  exclusions: [
+    "Bulk excavation and spoil removal",
+    "Rock excavation",
+    "Bored piles and foundation construction",
+    "Soil nails, rock bolts and ground anchors",
+    "Drainage systems and waterproofing",
+    "Heavy reinforcement cages and structural dowels beyond the assumed reinforcement allowance",
+    "Scaffolding and elevated access platforms",
+    "Decorative or architectural finishes",
+    "Engineering design, certification and specialist testing",
+  ],
+  // priced on their own rows, beside the rate
+  separate: [
+    "Blinding concrete to the faces of the piles — its concrete on the Blinding concrete row, its pumping on CONCRETE PUMPING \u201cPumped volume\u201d",
+  ],
+};
 
 /* ---------- Quote scope ----------
  * What a quote (or one element of it) PRICES: labour and materials (supply &

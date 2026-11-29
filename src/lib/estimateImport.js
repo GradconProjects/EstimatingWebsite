@@ -356,8 +356,44 @@ export function buildImportFromEstimate(estimateExport) {
       else flag(l, `${elementLabel}: ${(Number(l.finalQty) || 0).toFixed(2)} m³ of blinding concrete — the CONCRETE "Blinding concrete" row is missing from the catalog, add it manually.`);
     });
 
+    // --- A shotcrete wall is priced on the ALL-IN rate, per m² of wall FACE (29 Nov 2026): its sprayed concrete line
+    // lands on CONCRETE "Shotcrete wall — all-in rate" as the face area (the line's own `faceM2`, else the element's
+    // published area) and its m³ is NOT priced again on a grade row — the rate covers the mix, the rebound, the
+    // shotcrete pump & compressor and the labour. The rate also allows for the wall's reinforcement SUBJECT TO
+    // CONFIRMATION, so the measured mesh / bar rows still come across and the flag says they may be bought twice;
+    // nothing is removed here. With no face area anywhere the line falls through to the grade rows, as before.
+    if (typeId === "shotcrete_wall") {
+      const allIn = CONCRETE_CAT && CONCRETE_CAT.products.find((p) => p.allIn === "shotcrete");
+      const shotLines = group.filter((l) => l.materialGroup === "Concrete" && (l.unit === "m³" || l.unit === "m3") && /shotcrete/i.test(l.material || ""));
+      let geomLeft = Number(geom.areaM2) || 0;
+      let faceTotal = 0, mixTotal = 0;
+      if (allIn) shotLines.forEach((l) => {
+        let face = Number(l.faceM2) || 0;
+        if (!(face > 0) && geomLeft > 0) { face = geomLeft; geomLeft = 0; } // a takeoff published before the line carried its face
+        if (!(face > 0)) return;
+        map(l, rateKey("CONCRETE", allIn.name, allIn.unit), Math.round(face * 100) / 100);
+        faceTotal += face; mixTotal += Number(l.finalQty) || 0;
+      });
+      if (faceTotal > 0) {
+        const steel = group.some((l) => l.materialGroup === "Reinforcement");
+        flags.push(
+          `${elementLabel}: ${faceTotal.toFixed(2)} m² of wall face priced on the ALL-IN shotcrete rate (CONCRETE "${allIn.name}") — it covers the ` +
+          `${mixTotal.toFixed(2)} m³ of shotcrete mix (not priced again), the rebound, the shotcrete pump & air compressor and the labour.` +
+          (steel ? ` The rate also allows for the wall's mesh and fixing SUBJECT TO CONFIRMATION: the mesh / bar rows came across as measured — delete what the rate covers once that is confirmed, or the wall buys it twice.` : "")
+        );
+      }
+    }
+    // --- Pumping stated on the takeoff (the blinding to the pile faces of a shotcrete wall, 29 Nov 2026): an
+    // Allowances m³ line named after the CONCRETE PUMPING "Pumped volume" row lands on it. Pump HIRE is not added.
+    const pumpedProduct = (FULL_CATALOG.find((c) => c.key === "CONCRETE PUMPING") || { products: [] }).products.find((p) => p.name === "Pumped volume" && p.unit === "m3");
+    group.filter((l) => l.materialGroup === "Allowances" && (l.unit === "m³" || l.unit === "m3") && (l.material || "") === "Pumped volume").forEach((l) => {
+      if (!pumpedProduct) { flag(l, `${elementLabel}: ${(Number(l.finalQty) || 0).toFixed(2)} m³ of pumped concrete (${l.spec || "pumping"}) — the CONCRETE PUMPING "Pumped volume" row is missing from the catalog, add it manually.`); return; }
+      map(l, rateKey("CONCRETE PUMPING", pumpedProduct.name, pumpedProduct.unit), Math.round((Number(l.finalQty) || 0) * 100) / 100);
+      flags.push(`${elementLabel}: ${(Number(l.finalQty) || 0).toFixed(2)} m³ on CONCRETE PUMPING "Pumped volume" (${l.spec || "pumping"}) — the per-m³ charge only. No pump HIRE hours were added: add the pump on that band if a separate pump places it.`);
+    });
+
     // --- Concrete: group by grade, aggregate m³ ---
-    const concreteLines = group.filter((l) => l.materialGroup === "Concrete" && (l.unit === "m³" || l.unit === "m3"));
+    const concreteLines = group.filter((l) => l.materialGroup === "Concrete" && (l.unit === "m³" || l.unit === "m3") && !handled.has(l));
     const concreteByGrade = {};
     concreteLines.forEach((l) => {
       const grade = extractGrade(l.material) || extractGrade(l.spec) || "?";

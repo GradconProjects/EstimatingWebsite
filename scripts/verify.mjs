@@ -99,10 +99,10 @@ check("every element type has both a category and a section", () => {
   });
 });
 
-check("21 material categories, 440 products (incl. the two Voltex waterproofing membranes on OTHER ACCESSORIES (26 Nov 2026), incl. KingFlor steel decking on FORMWORK (25 Nov 2026), the 12 vertical insulation rows and the 7 Slabmate boards of INSULATION (22 Nov 2026), the R6 / R8 / R10 plain rounds on PROCESSED BAR, the 12-row Void formers group of FORMWORK, the 23-row FINISHED PAVEMENTS & CONCRETE FINISHES band (permeable paving and the P4 slip-resistant row added 20 Nov 2026, the two recommended tender allowances 21 Nov 2026), the 45-row SAW CUTS & DOWELS band, CONCRETE PUMPING, REINFORCEMENT BY RATE, the 51-row INSULATION range, 31 SCREEDS, 17 HYDRONIC HEATING, 48 SPECIALIST FINISHING CONCRETE, 45 PRELIMINARIES, the full 24-size TRENCH MESH grid, Bored Piers subcontract, minimum cartage, levy, surcharge)", () => {
+check("21 material categories, 441 products (incl. the all-in shotcrete wall rate on CONCRETE (29 Nov 2026), the two Voltex waterproofing membranes on OTHER ACCESSORIES (26 Nov 2026), incl. KingFlor steel decking on FORMWORK (25 Nov 2026), the 12 vertical insulation rows and the 7 Slabmate boards of INSULATION (22 Nov 2026), the R6 / R8 / R10 plain rounds on PROCESSED BAR, the 12-row Void formers group of FORMWORK, the 23-row FINISHED PAVEMENTS & CONCRETE FINISHES band (permeable paving and the P4 slip-resistant row added 20 Nov 2026, the two recommended tender allowances 21 Nov 2026), the 45-row SAW CUTS & DOWELS band, CONCRETE PUMPING, REINFORCEMENT BY RATE, the 51-row INSULATION range, 31 SCREEDS, 17 HYDRONIC HEATING, 48 SPECIALIST FINISHING CONCRETE, 45 PRELIMINARIES, the full 24-size TRENCH MESH grid, Bored Piers subcontract, minimum cartage, levy, surcharge)", () => {
   assert.equal(FULL_CATALOG.length, 21);
   const total = FULL_CATALOG.reduce((s, c) => s + c.products.length, 0);
-  assert.equal(total, 440);
+  assert.equal(total, 441);
   const pre = FULL_CATALOG.find((c) => c.key === "PRELIMINARIES");
   assert.equal(pre.products.length, 45);
   assert.ok(!pre.weightBasis && !pre.areaBasis && !pre.lengthBasis && !pre.volumeRateBasis, "preliminaries cost plain qty × rate");
@@ -6619,7 +6619,7 @@ check("Deepened edge beams on a slab (27 Nov 2026): the throat, its bars or mesh
   assert.match(body, /LOST formwork \(left in place against the fill\)/); assert.equal((body.match(/material:"Beam formwork"/g) || []).length, 2, "both faces go through formworkLines as beam formwork (the bridge's edge rows)");
 });
 
-await check("Stages on the elements (29 Nov 2026): an element is placed under Retention / Basement / Ground Floor … on its own card, the editor and the rail fold by stage, and the Tender Quote follows", async () => {
+await checkAsync("Stages on the elements (29 Nov 2026): an element is placed under Retention / Basement / Ground Floor … on its own card, the editor and the rail fold by stage, and the Tender Quote follows", async () => {
   const TQ = await import("../src/lib/tenderQuoteDefaults.js"); const ES = await import("../src/lib/elementStages.js");
   const rates = defaultRates(); const conc = FULL_CATALOG.find((c) => c.key === "CONCRETE").products[0];
   const mk = (id, typeId, label, m3) => { const it = newElementItem(ELEMENT_TYPES.find((t) => t.id === typeId)); it.id = id; it.label = label; it.qtys[rateKey("CONCRETE", conc.name, conc.unit)] = m3; return it; };
@@ -6690,6 +6690,7 @@ await check("Stages on the elements (29 Nov 2026): an element is placed under Re
 check("Shotcrete per m² of wall face (Grady, 29 Nov 2026: typically $300-350 pre margin, sprayed with its own pump and compressor): the RATE ITEMS row is seeded at the top of his range and a saved rate still on the old seed moves once", () => {
   const cat = FULL_CATALOG.find((c) => c.key === "RATE ITEMS"); const row = cat.products.find((p) => p.name === "Shotcrete");
   assert.ok(row, "the rate key keeps its name"); assert.equal(row.unit, "m2"); assert.equal(row.unitCost, 350);
+  assert.equal(row.legacy, true, "retired the same day: the rate sits under CONCRETE on shotcrete elements — a quantity already here still costs");
   assert.match(row.label, /\$300–350 per m² of wall face, pre margin/); assert.match(row.label, /shotcrete pump & air compressor/);
   assert.equal(productLabel(row), row.label);
   const key = rateKey("RATE ITEMS", "Shotcrete", "m2"); const rates = defaultRates();
@@ -6699,6 +6700,94 @@ check("Shotcrete per m² of wall face (Grady, 29 Nov 2026: typically $300-350 pr
   assert.equal(computeElementCost(it, {}).total, 54 * 350, "an empty rates row falls back to the catalog figure");
   const app = fs.readFileSync(new URL("../src/App.jsx", import.meta.url), "utf8");
   assert.match(app, /\[rateKey\("RATE ITEMS", "Shotcrete", "m2"\), 300, 350\],/, "a shared rate still on $300 moves to $350; a typed figure is left alone");
+});
+
+await checkAsync("The ALL-IN shotcrete wall rate under CONCRETE (Boma for Grady, 29 Nov 2026): per m² of wall face, on shotcrete elements only, never poured m³; the guide build-up sums to $325; the bridge prices the face and lands the pile-face blinding's pumping", async () => {
+  const C = await import("../src/lib/costing.js"); const K = await import("../src/data/catalog.js");
+  const cat = FULL_CATALOG.find((c) => c.key === "CONCRETE");
+  const row = cat.products.find((p) => p.allIn === "shotcrete");
+  assert.ok(row, "the row is on the CONCRETE band"); assert.equal(row.name, K.SHOTCRETE_ALLIN_PRODUCT); assert.equal(row.unit, "m2"); assert.equal(row.onlyFor, "shotcrete");
+  assert.equal(row.unitCost, 350, "seeded at the top of Grady's $300-350"); assert.match(row.label, /ALL-IN rate per m² of wall face/); assert.match(row.label, /\$300–350 pre margin/); assert.match(row.label, /build-up \$325 for a 150 mm wall/);
+  assert.equal(cat.products[cat.products.length - 1], row, "the last catalog row, so the band's first rows are still the mixes");
+  // the guide: ten components summing to the stated total, eight inclusions, nine exclusions, as given
+  const A = K.SHOTCRETE_ALLIN;
+  assert.equal(A.buildUp.length, 10); assert.equal(A.buildUp.reduce((t, r) => t + r[1], 0), 325); assert.equal(A.total, 325); assert.deepEqual(A.range, [300, 350]);
+  assert.deepEqual(A.buildUp.map((r) => r[1]), [55, 10, 45, 30, 45, 65, 15, 25, 20, 15]);
+  assert.equal(A.inclusions.length, 8); assert.equal(A.exclusions.length, 9);
+  assert.ok(A.inclusions.some((t) => /Reinforcement mesh, fixing and spacers — subject to confirmation/.test(t)), "the reinforcement allowance is stated as subject to confirmation");
+  assert.ok(A.exclusions.some((t) => /structural dowels beyond the assumed reinforcement allowance/.test(t)));
+  assert.ok(A.separate.some((t) => /Blinding concrete to the faces of the piles/.test(t) && /Pumped volume/.test(t)), "the pile-face blinding and its pumping are stated as priced beside the rate");
+  // shown on shotcrete elements only — and wherever a quantity sits on it
+  const key = rateKey("CONCRETE", row.name, "m2");
+  const type = (id) => ELEMENT_TYPES.find((t) => t.id === id);
+  const wall = newElementItem(type("shotcrete_wall")); const slab = newElementItem(type("suspended_slab"));
+  const vis = (it) => C.visibleProducts(cat, it).map((p) => p.name);
+  assert.equal(vis(wall)[0], row.name, "it heads the CONCRETE band on a shotcrete wall"); assert.equal(vis(wall).length, cat.products.length);
+  assert.ok(!vis(slab).includes(row.name), "not listed on a slab");
+  const named = { ...slab, label: "Shotcrete to the batter" }; assert.ok(vis(named).includes(row.name), "an element NAMED shotcrete takes it too");
+  const renamed = { ...wall, label: "Retention wall W1" }; assert.ok(vis(renamed).includes(row.name), "a shotcrete TYPE keeps it whatever it is called");
+  const held = { ...slab, qtys: { [key]: 12 } }; assert.ok(vis(held).includes(row.name), "a row holding a quantity is always listed — no invisible money");
+  assert.equal(C.productAppliesTo(cat.products[0], slab), true, "every other row is on every element");
+  // priced per m², never poured: no Holcim fee, no m³, no crew pour, no kg/m³ steel
+  const rates = defaultRates();
+  wall.qtys[key] = 54;
+  const c1 = computeElementCost(wall, rates);
+  assert.equal(c1.total, 54 * 350, "54 m² × $350 = $18,900 and nothing else (no cartage, surcharge or levy)"); assert.equal(c1.categoryTotals.CONCRETE, 18900); assert.equal(c1.concreteQty, 0, "no m³");
+  assert.equal(computeElementCost(wall, {}).total, 18900, "an empty rates row falls back to the catalog");
+  assert.equal(C.rowContext(wall).concreteM3, 0); assert.equal(C.labourQuantities(wall, rates).concreteM3, 0, "the crew sheet pours nothing off it");
+  assert.equal(C.autoMinimumCartage(wall, rates), null); assert.equal(C.autoConcreteSurcharge(wall, rates), null); assert.equal(C.autoEnvironmentLevy(wall, rates), null);
+  assert.equal(C.isPouredM3(row), false); assert.equal(C.isPouredM3(cat.products[0]), true);
+  // the blinding to the pile faces stays poured concrete beside the rate
+  wall.qtys[rateKey("CONCRETE", "Blinding concrete", "m3")] = 3;
+  assert.equal(computeElementCost(wall, rates).concreteQty, 3); assert.equal(C.rowContext(wall).concreteM3, 3);
+  // what the rate already allows for is named
+  let info = C.shotcreteAllIn(wall, rates);
+  assert.equal(info.qty, 54); assert.equal(info.total, 18900); assert.equal(info.overlap.any, false, "blinding is outside the rate — no overlap");
+  wall.qtys[rateKey("CONCRETE", "32 mpa", "m3")] = 9.3; wall.qtys[rateKey("SQUARE MESH", "SL82", "m2")] = 59.4; wall.qtys[rateKey("PROCESSED BAR", "N12", "m")] = 40.8;
+  info = C.shotcreteAllIn(wall, rates);
+  assert.equal(info.overlap.mixM3, 9.3); assert.equal(info.overlap.meshM2, 59.4); assert.equal(info.overlap.bars, true); assert.equal(info.overlap.any, true);
+  assert.equal(C.shotcreteAllIn(slab, rates), null, "nothing on the row, nothing to say");
+  // the card: the tag, the note, the fold, the overlap warning
+  const cb = fs.readFileSync(new URL("../src/components/CategoryBlock.jsx", import.meta.url), "utf8");
+  for (const id of ["allin-tag", "shotcrete-allin-note", "shotcrete-allin-overlap", "shotcrete-allin-covers", "shotcrete-allin-total"]) assert.ok(cb.includes(`data-testid="${id}"`), id);
+  assert.match(cb, /p\.allIn === "shotcrete" && <ShotcreteAllInNote info=\{shotcreteAllIn\(item, rates\)\}/);
+  assert.match(cb, /subject to confirmation/);
+  // Estimates: the sprayed line carries its face; the pile-face blinding's pumping is its own line, on unless unticked
+  const est = fs.readFileSync(new URL("../portal/estimates-app.html", import.meta.url), "utf8");
+  assert.match(est, /material:`N\$\{grade\} concrete \(shotcrete\)`,spec:`\$\{d\.thickness\}mm thick, sprayed`,faceM2:area,/, "the spec (the override key) is unchanged");
+  assert.match(est, /const PUMPED_VOLUME_PRODUCT="Pumped volume";/); assert.match(est, /function pileBlindPumped\(d\)\{ return d\.pileBlindPump!==false; \}/, "unset = pumped");
+  assert.match(est, /if\(pb\.vol>0 && pileBlindPumped\(d\)\)\{ const pv=withWaste\(pb\.vol,sprayWaste\); lines\.push\(baseLine\(inst,def,\{materialGroup:"Allowances",material:PUMPED_VOLUME_PRODUCT,spec:"Concrete pumping — blinding concrete to the faces of the piles",pumped:true,qty:pv,unit:"m³"/);
+  assert.match(est, /data-testid="pile-blinding-pump">\$\{chk\("pileBlindPump",d\.pileBlindPump!==false,/);
+  assert.ok(FULL_CATALOG.find((c) => c.key === "CONCRETE PUMPING").products.some((p) => p.name === "Pumped volume" && p.unit === "m3"), "the Estimates line is named after the Quotes row");
+  // the bridge
+  const L = (over) => ({ ...estLine({}), category: "Shotcrete Wall", element: "SW1", elementId: "EL01", ...over });
+  const lines = [
+    L({ materialGroup: "Concrete", material: "N32 concrete (shotcrete)", spec: "150mm thick, sprayed", faceM2: 54, unit: "m³", qty: 8.1, finalQty: 9.32 }),
+    L({ materialGroup: "Reinforcement", material: "SL82", spec: "Central mesh sheets ×1 layer(s)", unit: "m²", finalQty: 59.4 }),
+    L({ materialGroup: "Base/Blinding", material: "Blinding concrete N20", spec: "Between the pile faces — flush finish behind the shotcrete", unit: "m³", finalQty: 3 }),
+    L({ materialGroup: "Allowances", material: "Pumped volume", spec: "Concrete pumping — blinding concrete to the faces of the piles", unit: "m³", finalQty: 3 }),
+  ];
+  const { quote, flags } = buildImportFromEstimate({ project: {}, lines });
+  const it = quote.items[0];
+  assert.equal(it.typeId, "shotcrete_wall");
+  assert.equal(it.qtys[key], 54, "the wall FACE lands on the all-in row");
+  assert.ok(!cat.products.some((p) => /mpa/i.test(p.name) && Number(it.qtys[rateKey("CONCRETE", p.name, p.unit)]) > 0), "the shotcrete m³ is not priced again on a grade row");
+  assert.equal(it.qtys[rateKey("CONCRETE", "Blinding concrete", "m3")], 3, "the blinding concrete on its own row");
+  assert.equal(it.qtys[rateKey("CONCRETE PUMPING", "Pumped volume", "m3")], 3, "and its pumping on Pumped volume");
+  assert.equal(it.qtys[rateKey("SQUARE MESH", "SL82", "m2")], 59.4, "the mesh still comes across — nothing is deleted");
+  assert.ok(flags.some((f) => /54\.00 m² of wall face priced on the ALL-IN shotcrete rate/.test(f) && /9\.32 m³ of shotcrete mix \(not priced again\)/.test(f) && /SUBJECT TO CONFIRMATION/.test(f)), flags.join(" | "));
+  assert.ok(flags.some((f) => /3\.00 m³ on CONCRETE PUMPING "Pumped volume"/.test(f) && /No pump HIRE hours were added/.test(f)), flags.join(" | "));
+  const cost = computeElementCost(it, rates);
+  assert.equal(cost.categoryTotals["CONCRETE PUMPING"], 30, "3 m³ × $10");
+  assert.equal(C.shotcreteAllIn(it, rates).overlap.meshM2, 59.4, "the card will say the mesh may be bought twice");
+  // a takeoff published before the line carried its face: the element's published area; with none, the grade row as before
+  const older = buildImportFromEstimate({ project: {}, lines: [L({ materialGroup: "Concrete", material: "N32 concrete (shotcrete)", spec: "150mm thick, sprayed", unit: "m³", finalQty: 9.32 })], elementGeometry: { EL01: { areaM2: 54 } } });
+  assert.equal(older.quote.items[0].qtys[key], 54);
+  const none = buildImportFromEstimate({ project: {}, lines: [L({ materialGroup: "Concrete", material: "N32 concrete (shotcrete)", spec: "150mm thick, sprayed", unit: "m³", finalQty: 9.32 })] });
+  assert.equal(none.quote.items[0].qtys[key], undefined); assert.equal(none.quote.items[0].qtys[rateKey("CONCRETE", "32 mpa", "m3")], 9.32, "no face anywhere: the m³ on its grade row, as before");
+  // a concrete wall is untouched by any of it
+  const cw = buildImportFromEstimate({ project: {}, lines: [{ ...estLine({}), category: "Concrete Wall / Core", element: "W1", elementId: "EL02", materialGroup: "Concrete", material: "N32 concrete", spec: "200mm", unit: "m³", finalQty: 5 }] });
+  assert.equal(cw.quote.items[0].qtys[key], undefined);
 });
 
 if (process.exitCode) {
