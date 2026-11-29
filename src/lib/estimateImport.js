@@ -384,14 +384,19 @@ export function buildImportFromEstimate(estimateExport) {
       }
     }
     // --- Pumping stated on the takeoff (a shotcrete wall's own concrete and its blinding to the pile faces, 29 Nov 2026): an
-    // Allowances m³ line named after the CONCRETE PUMPING "Pumped volume" row lands on it. Pump HIRE is not added.
+    // Allowances m³ line named after the CONCRETE PUMPING "Pumped volume" row lands on it. Pump HIRE is not added: the blinding to the
+    // pile faces is SPRAYED with the wall's own shotcrete pump & air compressor (Boma, 29 Nov 2026: "more like sprayed as the main
+    // shotcrete concrete"), so both volumes ride on the one rig the all-in rate allows for.
     const pumpedProduct = (FULL_CATALOG.find((c) => c.key === "CONCRETE PUMPING") || { products: [] }).products.find((p) => p.name === "Pumped volume" && p.unit === "m3");
     group.filter((l) => l.materialGroup === "Allowances" && (l.unit === "m³" || l.unit === "m3") && (l.material || "") === "Pumped volume").forEach((l) => {
       if (!pumpedProduct) { flag(l, `${elementLabel}: ${(Number(l.finalQty) || 0).toFixed(2)} m³ of pumped concrete (${l.spec || "pumping"}) — the CONCRETE PUMPING "Pumped volume" row is missing from the catalog, add it manually.`); return; }
       map(l, rateKey("CONCRETE PUMPING", pumpedProduct.name, pumpedProduct.unit), Math.round((Number(l.finalQty) || 0) * 100) / 100);
       const shot = /shotcrete wall concrete/i.test(l.spec || "");
+      const sprayedBlinding = /faces of the piles/i.test(l.spec || "");
       flags.push(`${elementLabel}: ${(Number(l.finalQty) || 0).toFixed(2)} m³ on CONCRETE PUMPING "Pumped volume" (${l.spec || "pumping"}) — the per-m³ charge only. ` +
-        (shot ? `The shotcrete pump & air compressor themselves are in the all-in rate, so no pump HIRE hours were added.` : `No pump HIRE hours were added: add the pump on that band if a separate pump places it.`));
+        (shot ? `The shotcrete pump & air compressor themselves are in the all-in rate, so no pump HIRE hours were added.`
+          : sprayedBlinding ? `Sprayed with the wall's own shotcrete pump & air compressor, which the all-in rate allows for, so no separate pump HIRE hours were added.`
+          : `No pump HIRE hours were added: add the pump on that band if a separate pump places it.`));
     });
 
     // --- Concrete: group by grade, aggregate m³ ---

@@ -1531,18 +1531,27 @@ the faces of the piles", with a rate build-up as the guide). Rules:
   row; with no face anywhere it falls to the grade row as before. One flag
   states the face, the m³ covered and that the mesh / bar rows came across as
   measured.
-- **Pumping of the blinding to the pile faces** (Estimates, the Shotcrete
-  Wall's Blinding tab): the tick `pileBlindPump` under the pile-face fill
-  (`pile-blinding-pump`; UNSET = ON, `pileBlindPumped(d)`) emits ONE
-  `Allowances` m³ line "Pumped volume" (`PUMPED_VOLUME_PRODUCT` — the Quotes
-  CONCRETE PUMPING row's name verbatim; spec "Concrete pumping — blinding
-  concrete to the faces of the piles"; the blinding's FINAL m³), and the
-  result line reads "pumping included" / "pumping NOT included". A wall saved
-  with pile-face blinding before this gains the line (the review status flags
-  it). The bridge lands it on CONCRETE PUMPING "Pumped volume" ($10/m³, the
-  per-m³ charge) and flags that NO pump hire hours were added — add the pump
-  on that band if a separate pump places the blinding. The vertical blinding
-  to the wall face carries no pumping line.
+- **The blinding to the pile faces is SPRAYED with the wall's own shotcrete
+  pump** (Boma, 29 Nov 2026: "that concrete volume needs to be pumped and
+  that is what i want covered" — then, when a line-pump hire was proposed,
+  "more like sprayed as the main shotcrete concrete"). Estimates, the
+  Shotcrete Wall's Blinding tab: the tick `pileBlindPump` under the pile-face
+  fill (`pile-blinding-pump`, "Sprayed into place with the shotcrete pump,
+  like the wall's shotcrete — include its pumping"; UNSET = ON,
+  `pileBlindPumped(d)`) emits ONE `Allowances` m³ line "Pumped volume"
+  (`PUMPED_VOLUME_PRODUCT` — the Quotes CONCRETE PUMPING row's name verbatim;
+  spec "Concrete pumping — blinding concrete sprayed to the faces of the
+  piles", `sprayed: true`; the blinding's FINAL m³ incl. rebound), and the
+  result line reads "sprayed with the shotcrete pump, pumping included" /
+  "pumping NOT included". A wall saved with pile-face blinding before this
+  gains the line (the review status flags it). The bridge lands it on CONCRETE
+  PUMPING "Pumped volume" ($10/m³, the per-m³ charge) and its flag says it is
+  sprayed with the wall's own shotcrete pump & air compressor, which the
+  all-in rate allows for, so no separate pump HIRE hours were added (a line
+  published with the earlier spec reads the same — the test is "faces of the
+  piles"). **Never add a line-pump or boom-pump hire for this blinding
+  unasked** — it is the shotcrete rig's work. The vertical blinding to the
+  wall face carries no pumping line.
 - **The wall's own shotcrete is pumped too** (Boma, same day: "but the
   shotcrete wall concrete requires pumping too"): the Concrete tab's tick
   `shotPump` (`shot-pump`; UNSET = ON, `shotPumped(d)`) emits a second
@@ -1565,7 +1574,7 @@ blinding, pumping, an older takeoff, no face, a concrete wall untouched);
 `test-shotcrete-allin.mjs` proves the card (first row on the wall, absent on
 a slab, $18,900, the fold, the overlap warning and its clearing, a reload)
 and Estimates (the face on the line, both pumping lines, each tick off and
-on) — 33 checks. **`check(name, fn)` in `verify.mjs` does not await: an async check
+on, the blinding tick and result line reading "sprayed") — 34 checks. **`check(name, fn)` in `verify.mjs` does not await: an async check
 goes through `checkAsync`** (an assertion after its first await otherwise
 surfaces as a crash after "All good", or not at all).
 

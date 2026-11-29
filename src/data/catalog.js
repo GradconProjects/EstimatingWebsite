@@ -1033,7 +1033,7 @@ export const SHOTCRETE_ALLIN = {
   // priced on their own rows, beside the rate
   separate: [
     "Pumped volume of the wall\u2019s shotcrete (m³ incl. rebound) — CONCRETE PUMPING \u201cPumped volume\u201d, the per-m³ charge; the pump & compressor hire is in the rate",
-    "Blinding concrete to the faces of the piles — its concrete on the Blinding concrete row, its pumping on CONCRETE PUMPING \u201cPumped volume\u201d",
+    "Blinding concrete to the faces of the piles — sprayed with the same shotcrete pump as the wall: its concrete on the Blinding concrete row, its sprayed m³ on CONCRETE PUMPING \u201cPumped volume\u201d",
   ],
 };
 

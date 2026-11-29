@@ -6716,7 +6716,7 @@ await checkAsync("The ALL-IN shotcrete wall rate under CONCRETE (Boma for Grady,
   assert.equal(A.inclusions.length, 8); assert.equal(A.exclusions.length, 9);
   assert.ok(A.inclusions.some((t) => /Reinforcement mesh, fixing and spacers — subject to confirmation/.test(t)), "the reinforcement allowance is stated as subject to confirmation");
   assert.ok(A.exclusions.some((t) => /structural dowels beyond the assumed reinforcement allowance/.test(t)));
-  assert.ok(A.separate.some((t) => /Blinding concrete to the faces of the piles/.test(t) && /Pumped volume/.test(t)), "the pile-face blinding and its pumping are stated as priced beside the rate");
+  assert.ok(A.separate.some((t) => /Blinding concrete to the faces of the piles/.test(t) && /sprayed with the same shotcrete pump as the wall/.test(t) && /Pumped volume/.test(t)), "the pile-face blinding and its pumping are stated as priced beside the rate");
   // shown on shotcrete elements only — and wherever a quantity sits on it
   const key = rateKey("CONCRETE", row.name, "m2");
   const type = (id) => ELEMENT_TYPES.find((t) => t.id === id);
@@ -6756,7 +6756,8 @@ await checkAsync("The ALL-IN shotcrete wall rate under CONCRETE (Boma for Grady,
   const est = fs.readFileSync(new URL("../portal/estimates-app.html", import.meta.url), "utf8");
   assert.match(est, /material:`N\$\{grade\} concrete \(shotcrete\)`,spec:`\$\{d\.thickness\}mm thick, sprayed`,faceM2:area,/, "the spec (the override key) is unchanged");
   assert.match(est, /const PUMPED_VOLUME_PRODUCT="Pumped volume";/); assert.match(est, /function pileBlindPumped\(d\)\{ return d\.pileBlindPump!==false; \}/, "unset = pumped");
-  assert.match(est, /if\(pb\.vol>0 && pileBlindPumped\(d\)\)\{ const pv=withWaste\(pb\.vol,sprayWaste\); lines\.push\(baseLine\(inst,def,\{materialGroup:"Allowances",material:PUMPED_VOLUME_PRODUCT,spec:"Concrete pumping — blinding concrete to the faces of the piles",pumped:true,qty:pv,unit:"m³"/);
+  assert.match(est, /if\(pb\.vol>0 && pileBlindPumped\(d\)\)\{ const pv=withWaste\(pb\.vol,sprayWaste\); lines\.push\(baseLine\(inst,def,\{materialGroup:"Allowances",material:PUMPED_VOLUME_PRODUCT,spec:"Concrete pumping — blinding concrete sprayed to the faces of the piles",pumped:true,sprayed:true,qty:pv,unit:"m³"/);
+  assert.match(est, /"Sprayed into place with the shotcrete pump, like the wall’s shotcrete — include its pumping/, "the tick says the blinding is sprayed like the wall");
   assert.match(est, /data-testid="pile-blinding-pump">\$\{chk\("pileBlindPump",d\.pileBlindPump!==false,/);
   assert.ok(FULL_CATALOG.find((c) => c.key === "CONCRETE PUMPING").products.some((p) => p.name === "Pumped volume" && p.unit === "m3"), "the Estimates line is named after the Quotes row");
   // the wall's own shotcrete is pumped too ("but the shotcrete wall concrete requires pumping too"): its own line, on unless unticked
@@ -6770,7 +6771,7 @@ await checkAsync("The ALL-IN shotcrete wall rate under CONCRETE (Boma for Grady,
     L({ materialGroup: "Concrete", material: "N32 concrete (shotcrete)", spec: "150mm thick, sprayed", faceM2: 54, unit: "m³", qty: 8.1, finalQty: 9.32 }),
     L({ materialGroup: "Reinforcement", material: "SL82", spec: "Central mesh sheets ×1 layer(s)", unit: "m²", finalQty: 59.4 }),
     L({ materialGroup: "Base/Blinding", material: "Blinding concrete N20", spec: "Between the pile faces — flush finish behind the shotcrete", unit: "m³", finalQty: 3 }),
-    L({ materialGroup: "Allowances", material: "Pumped volume", spec: "Concrete pumping — blinding concrete to the faces of the piles", unit: "m³", finalQty: 3 }),
+    L({ materialGroup: "Allowances", material: "Pumped volume", spec: "Concrete pumping — blinding concrete sprayed to the faces of the piles", unit: "m³", finalQty: 3 }),
     L({ materialGroup: "Allowances", material: "Pumped volume", spec: "Concrete pumping — shotcrete wall concrete", unit: "m³", finalQty: 9.32 }),
   ];
   const { quote, flags } = buildImportFromEstimate({ project: {}, lines });
@@ -6782,7 +6783,7 @@ await checkAsync("The ALL-IN shotcrete wall rate under CONCRETE (Boma for Grady,
   assert.ok(Math.abs(it.qtys[rateKey("CONCRETE PUMPING", "Pumped volume", "m3")] - 12.32) < 1e-9, "the pumping of the blinding (3) AND of the wall shotcrete (9.32) on Pumped volume");
   assert.equal(it.qtys[rateKey("SQUARE MESH", "SL82", "m2")], 59.4, "the mesh still comes across — nothing is deleted");
   assert.ok(flags.some((f) => /54\.00 m² of wall face priced on the ALL-IN shotcrete rate/.test(f) && /9\.32 m³ of shotcrete mix \(not priced again\)/.test(f) && /SUBJECT TO CONFIRMATION/.test(f)), flags.join(" | "));
-  assert.ok(flags.some((f) => /3\.00 m³ on CONCRETE PUMPING "Pumped volume"/.test(f) && /No pump HIRE hours were added/.test(f)), flags.join(" | "));
+  assert.ok(flags.some((f) => /3\.00 m³ on CONCRETE PUMPING "Pumped volume"/.test(f) && /Sprayed with the wall's own shotcrete pump & air compressor/.test(f) && /no separate pump HIRE hours were added/.test(f)), flags.join(" | "));
   assert.ok(flags.some((f) => /9\.32 m³ on CONCRETE PUMPING "Pumped volume" \(Concrete pumping — shotcrete wall concrete\)/.test(f) && /pump & air compressor themselves are in the all-in rate/.test(f)), flags.join(" | "));
   const cost = computeElementCost(it, rates);
   assert.ok(Math.abs(cost.categoryTotals["CONCRETE PUMPING"] - 123.2) < 1e-6, "12.32 m³ × $10");
