@@ -1,0 +1,354 @@
+/**
+ * Cost per m² — the easy quote (Boma for Grady, 6 Dec 2026: "rather than run a full estimate, Grady can just at the
+ * field input area … and tick some boxes to include some elements and a best educated calculation is done considering
+ * rates and elements in the main app"; "i dont want lengths of elements entered, it should just ask what elements are
+ * part of the slab … and it will give the rate per sqm with the graded confidence levels"; "i want it as simple as
+ * possible"; "cards under 20sqm are one of the main reasons why the easy quote was conceived"; "show both side by
+ * side" — the figure at the typed area AND a fixed rate card).
+ *
+ * PURE: no React, no DOM, no network. Everything here is a reading of three things the main app already holds —
+ *   1. Gradcon's own past TAKEOFFS (the Estimates register lines of every past slab, with which parts it had);
+ *   2. today's RATES, priced through the SAME costing as a full quote (computeElementCost);
+ *   3. Gradcon's own past QUOTES: the labour & plant similar slabs were actually priced with (at today's crew rates),
+ *      and what similar slabs came to per m² — the cross-check behind the confidence grade.
+ * No quantity, ratio or price in this file comes from memory: a slab with no similar past slab says so and grades Low.
+ *
+ * The method, in one line: the typical quantities per m² of similar past slabs (same parts ticked, similar size)
+ * × the typed area → a real element → the real costing, plus the labour past slabs of that much concrete carried.
+ * The minimum charges and the crew are billed at THAT size, which is why a small slab comes out dearer per m² than a
+ * large one, as Gradcon's history says it should.
+ *
+ * Kept self-contained on purpose: stage two is a standalone app for Grady built on this same module.
+ */
+import { ELEMENT_TYPES, FULL_CATALOG } from "../data/catalog.js";
+import { newElementItem, rateKey, computeElementCost, computeElementSell, elementScope } from "./costing.js";
+import { liveHandover } from "./handover.js";
+import { effectiveRates } from "./rateFreeze.js";
+
+/** The two slab kinds the tab asks about. A raft, a slab on ground and a basement slab are ONE kind — what tells them
+ *  apart is the ticks (edge beams, internal beams, thickening), which is exactly what the tab asks. */
+export const EASY_GROUPS = [
+  { key: "ground", label: "Ground slab", hint: "raft, slab on ground, basement slab" },
+  { key: "suspended", label: "Suspended slab", hint: "formed and propped" },
+];
+/** The yes / no questions (ground slabs only — a suspended slab's history does not record them). */
+export const EASY_TICKS = [
+  { key: "edge", label: "Edge beams" },
+  { key: "internal", label: "Internal beams (strips)" },
+  { key: "thicken", label: "Edge thickening" },
+];
+/** The fixed rate card's sizes, m². */
+export const EASY_CARD_SIZES = [5, 10, 20, 50];
+
+const GROUND_CATEGORIES = new Set(["Raft Slab", "Slab on Ground", "Basement Slab", "Waffle Slab"]);
+const n = (v) => { const x = Number(v); return Number.isFinite(x) ? x : 0; };
+const typeById = (id) => ELEMENT_TYPES.find((t) => t.id === id);
+const productOf = (catKey, name) => { const c = FULL_CATALOG.find((x) => x.key === catKey); const p = c && c.products.find((x) => (Array.isArray(x) ? x[0] : x.name) === name); return p ? { name, unit: Array.isArray(p) ? p[1] : p.unit, cat: c, raw: p } : null; };
+const keyOf = (catKey, name) => { const p = productOf(catKey, name); return p ? rateKey(catKey, name, p.unit) : null; };
+
+export const median = (xs) => quantile(xs, 0.5);
+/** Linear-interpolated quantile of a list (null when empty). */
+export function quantile(xs, p) {
+  const a = (xs || []).filter((x) => Number.isFinite(x)).slice().sort((x, y) => x - y);
+  if (!a.length) return null;
+  const i = (a.length - 1) * p, lo = Math.floor(i), hi = Math.ceil(i);
+  return a[lo] + (a[hi] - a[lo]) * (i - lo);
+}
+
+/** The measures a past slab is reduced to — each a quantity per m² of slab. */
+export const EASY_MEASURES = [
+  { key: "concM3", label: "Concrete", unit: "m³" },
+  { key: "blindM3", label: "Blinding concrete", unit: "m³" },
+  { key: "barKg", label: "Bar reinforcement", unit: "kg" },
+  { key: "meshM2", label: "Sheet mesh", unit: "m²" },
+  { key: "trenchLm", label: "Trench mesh", unit: "m" },
+  { key: "edgeLm", label: "Edge formwork", unit: "m" },
+  { key: "formM2", label: "Formwork (faces / soffit)", unit: "m²" },
+  { key: "membraneM2", label: "Vapour barrier", unit: "m²" },
+  { key: "excM3", label: "Excavation", unit: "m³" },
+  { key: "spoilM3", label: "Spoil removal", unit: "m³" },
+];
+
+/**
+ * One past slab, read off a takeoff instance: its size, which parts it had, and its quantities per m² (the register's
+ * FINAL quantities — waste and laps in, as a quote buys them). null for anything that is not a priced slab.
+ */
+export function slabFact(inst, takeoffName = "") {
+  const d = (inst && inst.data) || {};
+  const lines = (inst && inst.results && Array.isArray(inst.results.lines) && inst.results.lines) || [];
+  if (d.category === undefined || d.thickness === undefined || d.category === "Precast Panel" || !lines.length) return null;
+  const group = d.suspended ? "suspended" : GROUND_CATEGORIES.has(d.category) ? "ground" : null;
+  if (!group) return null;
+  const area = n(d._autoAreaM2) || (d.manualArea ? n(d.areaOverride) : n(d.length) * n(d.width));
+  const q = (l) => n(l.finalQty !== undefined ? l.finalQty : l.qty);
+  const tot = Object.fromEntries(EASY_MEASURES.map((m) => [m.key, 0]));
+  const grades = {}, meshes = {}, trenches = {};
+  lines.forEach((l) => {
+    const g = l.materialGroup, u = String(l.unit || ""), m = String(l.material || "");
+    if (g === "Concrete" && u === "m³") { tot.concM3 += q(l); const gr = (m.match(/N(\d{2})\b/) || [])[1]; if (gr) grades[gr] = (grades[gr] || 0) + q(l); }
+    else if (g === "Base/Blinding" && u === "m³" && /blinding concrete|mud slab|lean/i.test(m)) tot.blindM3 += q(l);
+    else if (g === "Reinforcement" || g === "Connections" || g === "Joints") {
+      if (u === "m²") { tot.meshM2 += q(l); meshes[m] = (meshes[m] || 0) + q(l); }
+      else if (u === "lm") { tot.trenchLm += q(l); trenches[m] = (trenches[m] || 0) + q(l); }
+      else if (u === "m" || u === "kg") tot.barKg += n(l.weightKg);
+    }
+    else if (g === "Formwork" && u === "m") tot.edgeLm += q(l);
+    else if (g === "Formwork" && u === "m²") tot.formM2 += q(l);
+    else if (g === "Vapour Barrier" && u === "m²") tot.membraneM2 += q(l);
+    else if (g === "Excavation" && u === "m³") { if (/spoil/i.test(m)) tot.spoilM3 += q(l); else if (!/backfill/i.test(m)) tot.excM3 += q(l); }
+  });
+  if (!(area > 0) || !(tot.concM3 > 0)) return null;
+  const top = (o) => Object.entries(o).sort((a, b) => b[1] - a[1]).map((e) => e[0])[0] || null;
+  return {
+    takeoff: takeoffName, label: inst.label || "", group, area,
+    ticks: { edge: !!d.edgeBeamOn || (d.edgeBeamGroups || []).length > 0, internal: !!d.beamStrips || (d.intBeamGroups || []).length > 0, thicken: !!d.edgeThicken },
+    per: Object.fromEntries(EASY_MEASURES.map((m) => [m.key, tot[m.key] / area])),
+    grade: top(grades), mesh: top(meshes), trench: top(trenches),
+  };
+}
+
+/** Every past slab of a set of takeoffs: `takeoffs` = [{name, instances}]. The same slab twice (a copied takeoff) counts once. */
+export function slabFacts(takeoffs) {
+  const out = [], seen = new Set();
+  (takeoffs || []).forEach((t) => ((t && t.instances) || []).forEach((i) => {
+    const f = slabFact(i, (t && t.name) || "");
+    if (!f) return;
+    const sig = `${f.group}|${Math.round(f.area * 10)}|${Math.round(f.per.concM3 * f.area * 100)}|${Math.round(f.per.barKg * f.area)}`;
+    if (seen.has(sig)) return;
+    seen.add(sig); out.push(f);
+  }));
+  return out;
+}
+
+const sameTicks = (f, ticks, keys) => keys.every((k) => !!f.ticks[k] === !!(ticks && ticks[k]));
+const ratio = (a, b) => Math.max(a, b) / Math.max(1e-9, Math.min(a, b));
+
+/**
+ * The similar past slabs for a question: same kind, the same parts ticked, similar size. Size first within 2.5× either
+ * way (5 or more needed), then 5× (4 or more), then every slab with those parts. With fewer than 3 slabs carrying
+ * exactly those parts the thickening tick is let go, then the beams — `relaxed` says which, and the grade is Low.
+ */
+export function matchSlabs(facts, { group, area, ticks }) {
+  const pool = (facts || []).filter((f) => f.group === group);
+  const tickKeys = group === "ground" ? EASY_TICKS.map((t) => t.key) : [];
+  let byTicks = pool.filter((f) => sameTicks(f, ticks, tickKeys)), relaxed = null;
+  if (byTicks.length < 3 && tickKeys.length) { const r = pool.filter((f) => sameTicks(f, ticks, ["edge", "internal"])); if (r.length >= 3) { byTicks = r; relaxed = "thickening"; } }
+  if (byTicks.length < 3 && tickKeys.length) { byTicks = pool; relaxed = "parts"; }
+  const A = n(area);
+  const within = (k) => byTicks.filter((f) => ratio(f.area, A) <= k);
+  let matches = within(2.5), window = 2.5;
+  if (matches.length < 5) { const w = within(5); if (w.length >= 4 || w.length > matches.length) { matches = w; window = 5; } }
+  if (matches.length < 4) { matches = byTicks; window = null; }
+  const areas = matches.map((f) => f.area);
+  return { matches, relaxed, window, exact: pool.filter((f) => sameTicks(f, ticks, tickKeys)).length, sizeLow: areas.length ? Math.min(...areas) : null, sizeHigh: areas.length ? Math.max(...areas) : null, pool: pool.length };
+}
+
+/** The quantities per m² of a set of similar slabs at a percentile (0.5 = the typical slab), and the products most of them used. */
+export function recipeFrom(matches, p = 0.5) {
+  const per = Object.fromEntries(EASY_MEASURES.map((m) => [m.key, quantile(matches.map((f) => f.per[m.key]), p) || 0]));
+  const most = (k) => { const c = {}; matches.forEach((f) => { if (f[k]) c[f[k]] = (c[f[k]] || 0) + 1; }); return Object.entries(c).sort((a, b) => b[1] - a[1]).map((e) => e[0])[0] || null; };
+  return { per, grade: most("grade"), mesh: most("mesh"), trench: most("trench"), n: matches.length };
+}
+
+const round = (x, dp) => { const k = 10 ** dp; return Math.round(x * k) / k; };
+
+/**
+ * The slab as a REAL quote element: the recipe × the area, laid on the catalog's own rows (the same rows the Estimates
+ * bridge lands a takeoff on), so the full costing prices it — minimum cartage, the Holcim fees, whole sheets and
+ * lengths, and the crew sheet the live prefill plans for that much concrete, steel and dig.
+ */
+export function easyElement({ group, ticks, area }, recipe) {
+  const anyBeam = !!(ticks && (ticks.edge || ticks.internal));
+  const type = typeById(group === "suspended" ? "suspended_slab" : anyBeam ? "raft_foundation" : "slab_on_ground");
+  const it = newElementItem(type);
+  const A = n(area), per = recipe.per, qtys = {}, qtyBasis = {};
+  const put = (catKey, name, qty, dp = 2) => { const k = keyOf(catKey, name); if (k && qty > 0.0005) qtys[k] = round(qty, dp); return k; };
+  const gradeRow = (g) => (g && productOf("CONCRETE", `${g} mpa`) ? `${g} mpa` : "32 mpa");
+  put("CONCRETE", gradeRow(recipe.grade), per.concM3 * A);
+  put("CONCRETE", "Blinding concrete", per.blindM3 * A);
+  const n12 = productOf("PROCESSED BAR", "N12");
+  const kgPerM = n12 ? n((Array.isArray(n12.raw) ? n12.raw[2] : n12.raw.unitWeight)) : 0;
+  if (kgPerM > 0) put("PROCESSED BAR", "N12", (per.barKg * A) / kgPerM, 1);
+  put("SQUARE MESH", recipe.mesh && productOf("SQUARE MESH", recipe.mesh) ? recipe.mesh : "SL82", per.meshM2 * A, 1);
+  const tk = put("TRENCH MESH", recipe.trench && productOf("TRENCH MESH", recipe.trench) ? recipe.trench : "3 Bar-L11TM", per.trenchLm * A, 1);
+  if (tk && qtys[tk]) qtyBasis[tk] = "m";
+  put("FORMWORK", group === "suspended" ? "Edgeform (suspended)" : "Edgeform", per.edgeLm * A, 1);
+  put("FORMWORK", group === "suspended" ? "Conventional" : "Edgeform >400mm deep", per.formM2 * A, 1);
+  put("OTHER ACCESSORIES", "Vapour barrier", per.membraneM2 * A, 1);
+  put("OTHER ALLOWANCES", "Excavation", per.excM3 * A);
+  put("OTHER ALLOWANCES", "Soil removal", per.spoilM3 * A);
+  const parts = group === "ground" ? EASY_TICKS.filter((t) => ticks && ticks[t.key]).map((t) => t.label.toLowerCase()) : [];
+  return { ...it, id: "easy", label: `${group === "suspended" ? "Suspended slab" : "Ground slab"} ${round(A, 1)} m²${parts.length ? ` — ${parts.join(", ")}` : ""}`, measureM2: A, qtys, qtyBasis, easy: true };
+}
+
+/** The row the easy element carries its labour on, when the labour comes from past priced slabs. */
+export const EASY_LABOUR_ROW = "easy-labour";
+
+/**
+ * The element priced as a full quote prices it — the materials through the costing, and the LABOUR one of two ways:
+ *   `labour` given (a $ figure read off what similar past slabs were actually priced with — labourFor): the crew sheet
+ *     is left empty and the figure rides on one custom row, so the costing and the margin carry it like any cost;
+ *   `labour` null: the live crew prefill plans the crew sheet from the quantities (lib/handover.js). That plan fits
+ *     Gradcon's larger elements well and over-states a small slab (on the live quotes, 6 Dec 2026: two to three times
+ *     what Grady priced under 20 m²), which is why history is preferred and this is the fallback.
+ */
+export function priceElement(item, rates, marginPct, labour = null) {
+  let priced;
+  if (labour !== null && Number.isFinite(labour)) {
+    priced = { ...item, labourAuto: false, tasks: [], additional: [{ id: EASY_LABOUR_ROW, name: "Labour & plant — as similar past slabs were priced", unit: "item", qty: 1, rate: Math.round(labour * 100) / 100 }] };
+  } else {
+    priced = (liveHandover({ status: "Estimating", items: [item] }, rates, "easy").items || [item])[0];
+  }
+  const cost = computeElementCost(priced, rates, "both");
+  const m = Number.isFinite(Number(marginPct)) ? Math.min(0.9, Math.max(0, Number(marginPct))) : 0;
+  const sell = computeElementSell(priced, rates, { marginPct: m, overheadPct: 0, contingencyPct: 0 }, "both");
+  const lab = labour !== null && Number.isFinite(labour) ? cost.additionalTotal : cost.labourTotal;
+  return { item: priced, cost: cost.total, materials: cost.total - lab, labour: lab, sell: sell.sell, margin: m };
+}
+
+/**
+ * Past priced slabs from the quotes (drawing-free summaries are enough): each slab element with an area, at the rates
+ * its quote was priced with, full scope only, a copy of the same slab counted once.
+ */
+export function pricedSlabs(quotes, liveRates) {
+  const GROUND = new Set(["raft_foundation", "slab_on_ground", "basement_slab"]);
+  const out = [], seen = new Set();
+  (quotes || []).forEach((q) => {
+    if (!q || !Array.isArray(q.items)) return;
+    let rates; try { rates = effectiveRates(q, liveRates); } catch { rates = liveRates; }
+    q.items.forEach((it) => {
+      if (!it || it.easy) return;
+      const group = GROUND.has(it.typeId) ? "ground" : it.typeId === "suspended_slab" ? "suspended" : null;
+      const m2 = n(it.measureM2);
+      if (!group || !(m2 > 0) || elementScope(it, q.scope) !== "both") return;
+      let c; try { c = computeElementCost(it, rates, q.scope); } catch { return; }
+      if (!(c.total > 0)) return;
+      const sig = `${group}|${Math.round(m2 * 10)}|${Math.round(c.concreteQty * 10)}`;
+      if (seen.has(sig)) return;
+      // its crew sheet at TODAY's crew and plant rates — the days Grady priced, at what a day costs now
+      let labour = c.labourTotal; try { labour = computeElementCost(it, liveRates, q.scope).labourTotal; } catch { /* keep the quote's own */ }
+      seen.add(sig); out.push({ group, m2, m3: c.concreteQty, total: c.total, perM2: c.total / m2, labour, project: q.projectName || "", label: it.label || "" });
+    });
+  });
+  return out;
+}
+
+/** The priced slabs of similar size (2.5× either way, else 5×): count, median and range of their direct cost per m². */
+export function historyNear(priced, group, area) {
+  const pool = (priced || []).filter((r) => r.group === group);
+  let rows = pool.filter((r) => ratio(r.m2, n(area)) <= 2.5), window = 2.5;
+  if (rows.length < 3) { const w = pool.filter((r) => ratio(r.m2, n(area)) <= 5); if (w.length > rows.length) { rows = w; window = 5; } }
+  const xs = rows.map((r) => r.perM2);
+  return { n: rows.length, window, median: median(xs), low: xs.length ? Math.min(...xs) : null, high: xs.length ? Math.max(...xs) : null };
+}
+
+/** At least this many priced slabs before the size trend of their labour is trusted. */
+export const LABOUR_FIT_MIN = 6;
+
+/**
+ * How past slabs' labour grows with their concrete: the slope b of ln(labour $) on ln(m³) across the kind's priced
+ * slabs (on the live quotes about 0.4–0.5: ten times the concrete is about three times the labour — a small slab still
+ * needs its truck, pump and crew). FITTED from Gradcon's own quotes, never assumed; null under LABOUR_FIT_MIN slabs.
+ */
+export function labourFit(priced, group) {
+  const pts = (priced || []).filter((r) => r.group === group && r.labour > 0 && r.m3 > 0);
+  if (pts.length < LABOUR_FIT_MIN) return null;
+  const xs = pts.map((r) => Math.log(r.m3)), ys = pts.map((r) => Math.log(r.labour));
+  const mx = xs.reduce((a, b) => a + b, 0) / xs.length, my = ys.reduce((a, b) => a + b, 0) / ys.length;
+  const sxx = xs.reduce((s, x) => s + (x - mx) ** 2, 0), sxy = xs.reduce((s, x, i) => s + (x - mx) * (ys[i] - my), 0);
+  if (!(sxx > 0)) return null;
+  return { b: Math.min(1, Math.max(0, sxy / sxx)), n: pts.length };
+}
+
+/**
+ * The labour & plant for a slab of `m3` concrete, read off what past slabs of similar volume were priced with (2.5×
+ * either way, else 5×, else every priced slab of the kind — 3 needed): each one's labour moved to this volume along
+ * the fitted trend (with no trend: taken as it is), then the typical one. `at(p)` gives another percentile. null with
+ * fewer than 3 priced slabs — the caller falls back to the crew plan and says so.
+ */
+export function labourFor(priced, group, m3) {
+  const pool = (priced || []).filter((r) => r.group === group && r.labour > 0 && r.m3 > 0);
+  const V = n(m3);
+  if (!(V > 0)) return null;
+  let rows = pool.filter((r) => ratio(r.m3, V) <= 2.5), window = 2.5;
+  if (rows.length < 3) { rows = pool.filter((r) => ratio(r.m3, V) <= 5); window = 5; }
+  if (rows.length < 3) { rows = pool; window = null; }
+  if (rows.length < 3) return null;
+  const fit = labourFit(priced, group), b = fit ? fit.b : 0;
+  const xs = rows.map((r) => r.labour * (V / r.m3) ** b);
+  return { labour: median(xs), at: (p) => quantile(xs, p), n: rows.length, window, slope: fit ? fit.b : null };
+}
+
+/** The thresholds behind the grade — stated, so the tab can print them. */
+export const EASY_GRADE_RULES = {
+  high: { slabs: 8, priced: 5, within: 0.15 },
+  medium: { slabs: 4, priced: 3, within: 0.35 },
+};
+
+/**
+ * High / Medium / Low, with the reason in words. High: many similar past slabs AND enough similar priced slabs AND the
+ * figure sits within 15% of what those were priced at. Medium: fewer, or within 35%. Low: anything else — few similar
+ * slabs, the ticks had to be let go, or the figure and the history disagree.
+ */
+export function gradeEasy({ nMatch, relaxed, hist, costPerM2, labourPlanned = false }) {
+  const dev = hist && hist.n > 0 && hist.median > 0 ? (costPerM2 - hist.median) / hist.median : null;
+  const R = EASY_GRADE_RULES, a = dev === null ? Infinity : Math.abs(dev);
+  const grade = labourPlanned ? "Low"
+    : !relaxed && nMatch >= R.high.slabs && hist && hist.n >= R.high.priced && a <= R.high.within ? "High"
+    : !relaxed && nMatch >= R.medium.slabs && hist && hist.n >= R.medium.priced && a <= R.medium.within ? "Medium" : "Low";
+  const bits = [`${nMatch} similar past slab${nMatch === 1 ? "" : "s"}${relaxed === "thickening" ? " (edge thickening not matched — too few with it)" : relaxed === "parts" ? " (parts not matched — too few slabs like it)" : ""}`];
+  if (!hist || !hist.n) bits.push("no priced slab of this size to check against");
+  else bits.push(`${hist.n} priced slab${hist.n === 1 ? "" : "s"} of this size, typically $${Math.round(hist.median).toLocaleString("en-AU")}/m² direct — this is ${a < 0.005 ? "level with" : `${Math.round(a * 100)}% ${dev > 0 ? "above" : "below"}`} that`);
+  if (labourPlanned) bits.push("labour from the automatic crew plan — too few priced slabs to read it from");
+  return { grade, deviation: dev, reason: `${grade}: ${bits.join("; ")}.` };
+}
+
+/**
+ * One answer: the slab at an area. `ctx` = {facts, priced, rates, marginPct}. Returns null-safe figures — a kind with
+ * no past slab at all answers `ok: false` with why, never a made-up figure.
+ */
+export function easyQuoteAt(input, ctx) {
+  const area = n(input && input.area);
+  const group = input && input.group === "suspended" ? "suspended" : "ground";
+  const ticks = group === "ground" ? (input && input.ticks) || {} : {};
+  if (!(area > 0)) return { ok: false, why: "Type the slab's area." };
+  const m = matchSlabs(ctx.facts, { group, area, ticks });
+  if (!m.matches.length) return { ok: false, why: `No past ${group === "suspended" ? "suspended" : "ground"} slab has been taken off yet, so there is nothing to base a rate on.` };
+  // the labour follows the slab's CONCRETE (so the ticks reach it through the recipe), read off similar priced slabs
+  const lab = labourFor(ctx.priced, group, recipeFrom(m.matches, 0.5).per.concM3 * area);
+  const at = (p) => { const r = recipeFrom(m.matches, p); return { recipe: r, ...priceElement(easyElement({ group, ticks, area }, r), ctx.rates, ctx.marginPct, lab ? lab.at(p) : null) }; };
+  const mid = at(0.5), lo = at(0.25), hi = at(0.75);
+  const hist = historyNear(ctx.priced, group, area);
+  const g = gradeEasy({ nMatch: m.matches.length, relaxed: m.relaxed, hist, costPerM2: mid.cost / area, labourPlanned: !lab });
+  return {
+    ok: true, group, area, ticks, margin: mid.margin,
+    cost: mid.cost, sell: mid.sell, costPerM2: mid.cost / area, sellPerM2: mid.sell / area, materials: mid.materials, labour: mid.labour,
+    lowSellPerM2: Math.min(lo.sell, mid.sell) / area, highSellPerM2: Math.max(hi.sell, mid.sell) / area,
+    grade: g.grade, reason: g.reason, deviation: g.deviation, history: hist, labourFrom: lab ? { n: lab.n, window: lab.window, slope: lab.slope } : null,
+    recipe: mid.recipe, item: mid.item, matches: m.matches, relaxed: m.relaxed, window: m.window, sizeLow: m.sizeLow, sizeHigh: m.sizeHigh,
+  };
+}
+
+/** The whole tab: the figure at the typed area, and the fixed rate card beside it (the same question at each standard size). */
+export function easyQuote(input, ctx) {
+  return {
+    at: easyQuoteAt(input, ctx),
+    card: EASY_CARD_SIZES.map((size) => ({ size, ...easyQuoteAt({ ...input, area: size }, ctx) })),
+  };
+}
+
+/** The recipe as rows the tab prints: what a m² of this slab is made of, in the units an estimator thinks in. */
+export function recipeRows(recipe) {
+  const p = recipe.per, rows = [];
+  if (p.concM3 > 0) rows.push({ label: `Concrete${recipe.grade ? ` (N${recipe.grade})` : ""}`, value: `${Math.round(p.concM3 * 1000)} mm`, note: "equivalent thickness, beams included" });
+  if (p.blindM3 > 0) rows.push({ label: "Blinding concrete", value: `${Math.round(p.blindM3 * 1000)} mm` });
+  if (p.barKg > 0) rows.push({ label: "Bar reinforcement", value: `${round(p.barKg, 1)} kg/m²` });
+  if (p.meshM2 > 0) rows.push({ label: `Sheet mesh${recipe.mesh ? ` (${recipe.mesh})` : ""}`, value: `${round(p.meshM2, 2)} m²/m²` });
+  if (p.trenchLm > 0) rows.push({ label: `Trench mesh${recipe.trench ? ` (${recipe.trench})` : ""}`, value: `${round(p.trenchLm, 2)} m/m²` });
+  if (p.edgeLm > 0) rows.push({ label: "Edge formwork", value: `${round(p.edgeLm, 2)} m/m²` });
+  if (p.formM2 > 0) rows.push({ label: "Formwork (faces / soffit)", value: `${round(p.formM2, 2)} m²/m²` });
+  if (p.membraneM2 > 0) rows.push({ label: "Vapour barrier", value: `${round(p.membraneM2, 2)} m²/m²` });
+  if (p.excM3 > 0) rows.push({ label: "Excavation", value: `${Math.round(p.excM3 * 1000)} mm`, note: "dug depth, averaged over the slab" });
+  if (p.spoilM3 > 0) rows.push({ label: "Spoil removal", value: `${Math.round(p.spoilM3 * 1000)} mm` });
+  return rows;
+}

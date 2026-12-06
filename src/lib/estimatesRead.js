@@ -31,6 +31,27 @@ export async function readTakeoffIndex(deps = {}) {
   return Object.values(by);
 }
 
+/**
+ * EVERY live takeoff with elements: [{name, key, instances}] — read-only, a few rows at a time (the rows are a few
+ * hundred kB each, so never one select of them all). Used by the Cost per m² tab (lib/easyQuote.js), which learns its
+ * quantities from the past slabs. A takeoff that cannot be read is left out, never an error.
+ */
+export async function readAllTakeoffs(deps = {}) {
+  const index = (await readTakeoffIndex(deps)).filter((e) => e && e.key && !e.deleted);
+  const out = [];
+  let next = 0;
+  const worker = async () => {
+    while (next < index.length) {
+      const e = index[next++];
+      const value = deps.cloudValue ? await deps.cloudValue(e.key) : await cloudValue(e.key);
+      const snap = takeoffSnapshot(value) || takeoffSnapshot(deps.localValue ? deps.localValue(e.key) : localValue(e.key));
+      if (snap && snap.instances.length) out.push({ name: e.name || (snap.project && snap.project.name) || "", key: e.key, instances: snap.instances });
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(4, index.length) }, worker));
+  return out;
+}
+
 /** The takeoff for a project name: {name, key, instances} or null. */
 export async function readTakeoffForProject(projectName, deps = {}) {
   const index = await readTakeoffIndex(deps);

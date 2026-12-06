@@ -30,7 +30,7 @@ function wedge(cx, cy, r, a0, a1) {
 }
 
 /** One pie: `slices` = [{key, label, value}], drawn by `value` of their own total. */
-function Pie({ slices, colourOf, size, hot, setHot, pie, testId, label }) {
+export function Pie({ slices, colourOf, size, hot, setHot, pie, testId, label }) {
   const total = slices.reduce((t, s) => t + s.value, 0);
   const c = size / 2, r = c - 3;
   let a = 0;

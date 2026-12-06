@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from "react";
-import { Settings2, ArrowLeft, Printer, ListPlus, FileSpreadsheet, LayoutDashboard, Radar, FolderOpen, History, HardDriveDownload, AlertTriangle, MapPin, Loader2, Mail , Percent } from "lucide-react";
+import { Settings2, ArrowLeft, Printer, ListPlus, FileSpreadsheet, LayoutDashboard, Radar, FolderOpen, History, HardDriveDownload, AlertTriangle, MapPin, Loader2, Mail , Percent, Calculator } from "lucide-react";
 import { PackagesBar, PackageBand } from "./components/PackagesBar.jsx";
 import { itemsByPackage, hasPackages, packageList, newPackage, addPackagePatch, renamePackagePatch, removePackagePatch, movePackagePatch, assignElementPatch, packageMarginPatch, computePackageTotals, packageColour, packageColourPatch, packageName, packageAssumptions, packageAssumptionsPatch, itemsInPackages } from "./lib/packages.js";
 import { saveVersion, downloadQuoteFile, parseQuoteFile } from "./lib/quoteVersions.js";
@@ -17,6 +17,7 @@ import { AddressOptions } from "./components/AddressNaming.jsx";
 import { needsAddressReview, requestProjectNames, autoApplies, applyNamePatch, keepNamePatch } from "./lib/projectNaming.js";
 import { preferredProvider } from "./lib/tenderWording.js";
 import { marginContext, requestMarginAdvice, pastMarginsFrom } from "./lib/marginAdvice.js";
+import EasyQuoteView from "./components/EasyQuoteView.jsx";
 import { smsSummary, emailSummary, portalLink, notifyStatus, mailSendStatus, requestSms, requestEmail, notifyRecord, notifyPatch, GRADY_EMAIL } from "./lib/notifyGrady.js";
 import MarginRegister from "./components/MarginRegister.jsx";
 import { resolveTheme, applyTheme } from "./lib/quoteTheme.js";
@@ -154,7 +155,7 @@ export function applyQuotesTheme(theme = readQuotesTheme()) {
 function takeInitialView() {
   try {
     const initial = window.localStorage.getItem(INITIAL_VIEW_KEY);
-    if (initial === "planner" || initial === "folder" || initial === "drive") {
+    if (initial === "planner" || initial === "folder" || initial === "drive" || initial === "easy") {
       window.localStorage.removeItem(INITIAL_VIEW_KEY);
       return initial === "drive" ? "folder" : initial; // the portal's Google Drive button lands on Cloud Storage
     }
@@ -621,16 +622,19 @@ export default function App() {
           <div className="max-w-[1900px] mx-auto px-4 py-2 flex items-center gap-2 border-t border-blue-900/60">
             {[
               { key: "dashboard", label: "Dashboard", Icon: LayoutDashboard },
+              // the easy quote (lib/easyQuote.js) — its own tab, ringed so it is seen (Boma, 6 Dec 2026: "a seperate tab and conspicious")
+              { key: "easy", label: "Cost per m²", Icon: Calculator, loud: true },
               { key: "planner", label: "Project Management", Icon: Radar },
               { key: "folder", label: "Gradcon Cloud Storage", Icon: FolderOpen },
-            ].map(({ key, label, Icon }) => (
+            ].map(({ key, label, Icon, loud }) => (
               <button
                 key={key}
                 onClick={() => setView(key)}
+                data-testid={`quotes-tab-${key}`}
                 className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold shadow-sm transition-colors ${
                   view === key
                     ? "bg-orange-600 text-white"
-                    : "bg-blue-900 text-blue-100 hover:bg-blue-800 hover:text-white"
+                    : loud ? "bg-blue-900 text-white ring-2 ring-orange-400 hover:bg-blue-800" : "bg-blue-900 text-blue-100 hover:bg-blue-800 hover:text-white"
                 }`}
               >
                 <Icon size={16} /> {label}
@@ -641,6 +645,7 @@ export default function App() {
         {view === "dashboard" && (
           <Dashboard projects={projects} rates={rates} rateChanges={rateChanges} onOpen={setActiveId} onCreate={createProject} onDelete={deleteProject} onDuplicate={duplicateProject} onImportFile={importQuoteFile} onPrune={pruneProjects} onRestore={restoreProject} />
         )}
+        {view === "easy" && <EasyQuoteView projects={projects} rates={rates} />}
         {view === "planner" && <PlannerView projects={projects} onOpen={setActiveId} />}
         {view === "folder" && (
           <CloudStorageView>

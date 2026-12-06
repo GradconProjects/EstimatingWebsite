@@ -1,0 +1,276 @@
+import { useEffect, useMemo, useState } from "react";
+import { Calculator, ChevronDown, ChevronRight, RefreshCw, Loader2 } from "lucide-react";
+import { money, getDefaultMargin, getGstRate } from "../lib/costing.js";
+import { EASY_GROUPS, EASY_TICKS, EASY_GRADE_RULES, easyQuote, recipeRows } from "../lib/easyQuote.js";
+import { loadEasyData } from "../lib/easyQuoteData.js";
+import { PctInput } from "./atoms.jsx";
+import { Pie, PIE_COLOURS } from "./MarginPie.jsx";
+
+/**
+ * Cost per m² — the easy quote (Boma for Grady, 6 Dec 2026). One screen: the slab's kind, its area and what it has
+ * (edge beams, internal beams, edge thickening), and the answer TWICE, side by side — the figure worked out at the
+ * typed area, and a fixed rate card at standard sizes. Everything it shows is a reading of lib/easyQuote.js (pure);
+ * this file draws and prices nothing itself. Quiet by request ("visually appealling with no too much noise and all
+ * that would have caused noise should be rolled up in buttons"): the workings sit behind four fold-away buttons.
+ */
+const GRADE_STYLE = { High: "bg-emerald-600 text-white", Medium: "bg-amber-400 text-neutral-900", Low: "bg-rose-600 text-white" };
+const GRADE_DOT = { High: "#059669", Medium: "#f59e0b", Low: "#e11d48" };
+const COST_COLOUR = { materials: PIE_COLOURS[0], labour: PIE_COLOURS[1] };
+const SELL_COLOUR = { cost: PIE_COLOURS[6], margin: PIE_COLOURS[5] };
+const pct1 = (f) => `${Math.round((Number(f) || 0) * 1000) / 10}%`;
+
+function GradeChip({ grade, testId }) {
+  return <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wide ${GRADE_STYLE[grade] || "bg-neutral-300 text-neutral-800"}`} data-testid={testId} data-grade={grade}>{grade} confidence</span>;
+}
+
+function MiniPie({ title, slices, colours, total, k, testId, pie }) {
+  const [hot, setHot] = useState(null);
+  return (
+    <div className="flex items-center gap-3" data-testid={testId}>
+      <div className="w-[92px] flex-none"><Pie slices={slices} colourOf={(s) => colours[s.key] || "#9ca3af"} size={92} hot={hot} setHot={setHot} pie={pie} testId="easy-pie" label={title} /></div>
+      <div className="min-w-0 flex-1">
+        <div className="text-[10px] font-semibold uppercase tracking-wide text-neutral-500">{title}</div>
+        <div className="font-mono tabular-nums text-[15px] font-bold text-neutral-900 leading-tight">{money(total * k)}</div>
+        <div className="mt-1 space-y-0.5">
+          {slices.map((s) => (
+            <div key={s.key} className="flex items-center gap-1.5 text-[11px] text-neutral-600" data-testid="easy-pie-row" data-pie={pie} data-key={s.key}>
+              <span className="inline-block w-2 h-2 rounded-sm flex-none" style={{ background: colours[s.key] }} />
+              <span className="truncate">{s.label}</span>
+              <span className="ml-auto font-mono tabular-nums text-neutral-900">{money(s.value * k)}</span>
+              <span className="font-mono tabular-nums text-neutral-400 w-10 text-right">{pct1(total > 0 ? s.value / total : 0)}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function EasyQuoteView({ projects = [], rates }) {
+  const [group, setGroup] = useState("ground");
+  const [areaText, setAreaText] = useState("20");
+  const [ticks, setTicks] = useState({});
+  const [margin, setMargin] = useState(undefined); // undefined = the Settings default
+  const [gst, setGst] = useState(false);
+  const [open, setOpen] = useState(null); // which fold-away panel is open
+  const [data, setData] = useState({ status: "loading", facts: [], priced: [], problems: [] });
+  const [reload, setReload] = useState(0);
+
+  useEffect(() => {
+    let alive = true;
+    setData((d) => ({ ...d, status: "loading" }));
+    loadEasyData(projects, rates).then((res) => { if (alive) setData({ status: "ready", ...res }); }).catch(() => { if (alive) setData({ status: "error", facts: [], priced: [], problems: ["The past slabs could not be read."] }); });
+    return () => { alive = false; };
+    // the rates and the list are read as they stand when the tab opens (Refresh reads again)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reload, projects.length]);
+
+  const m = margin === undefined ? getDefaultMargin() : margin;
+  const area = Number(areaText) > 0 ? Number(areaText) : 0;
+  const result = useMemo(() => (data.status === "ready" ? easyQuote({ group, area, ticks }, { facts: data.facts, priced: data.priced, rates, marginPct: m }) : null), [data, group, area, ticks, rates, m]);
+  const k = gst ? 1 + getGstRate() : 1;
+  const gstWord = gst ? "inc GST" : "ex GST";
+  const at = result && result.at;
+  const card = (result && result.card) || [];
+  const cardMax = Math.max(1, ...card.filter((c) => c.ok).map((c) => c.sellPerM2));
+  const nearest = card.filter((c) => c.ok).slice().sort((a, b) => Math.abs(Math.log(a.size / Math.max(area, 0.01))) - Math.abs(Math.log(b.size / Math.max(area, 0.01))))[0];
+  const pill = (on) => `px-3 py-1.5 text-sm font-semibold transition-colors ${on ? "bg-blue-950 text-white" : "bg-white text-neutral-700 hover:bg-neutral-50"}`;
+  const small = (on) => `px-2 py-0.5 ${on ? "bg-neutral-800 text-white" : "bg-white text-neutral-600 hover:bg-neutral-50"}`;
+  const fold = (key, label) => (
+    <button type="button" onClick={() => setOpen(open === key ? null : key)} aria-expanded={open === key} data-testid={`easy-fold-${key}`}
+      className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border text-[12px] font-semibold transition-colors ${open === key ? "bg-blue-950 text-white border-blue-950" : "bg-white text-neutral-700 border-neutral-300 hover:bg-neutral-50"}`}>
+      {open === key ? <ChevronDown size={14} /> : <ChevronRight size={14} />} {label}
+    </button>
+  );
+
+  return (
+    <div className="max-w-[1500px] mx-auto px-4 py-5 space-y-4" data-testid="easy-quote">
+      {/* title */}
+      <div className="flex items-end justify-between gap-3 flex-wrap">
+        <div>
+          <h1 className="flex items-center gap-2 text-2xl font-bold text-neutral-900"><Calculator size={22} className="text-orange-600" /> Cost per m²</h1>
+          <p className="text-[13px] text-neutral-500">A quick budget for a slab — from Gradcon's own past slabs and today's rates. <b className="text-neutral-700">A budget figure, not a tender price.</b></p>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="inline-flex rounded border border-neutral-300 overflow-hidden text-[12px]">
+            <button type="button" onClick={() => setGst(false)} className={small(!gst)} aria-pressed={!gst} data-testid="easy-gst-ex">ex GST</button>
+            <button type="button" onClick={() => setGst(true)} className={small(gst)} aria-pressed={gst} data-testid="easy-gst-inc">+ GST</button>
+          </span>
+          <button type="button" onClick={() => setReload((x) => x + 1)} className="inline-flex items-center gap-1 px-2 py-1 rounded border border-neutral-300 bg-white text-[12px] text-neutral-600 hover:bg-neutral-50" title="Read the past takeoffs and quotes again" data-testid="easy-refresh"><RefreshCw size={12} /> Refresh</button>
+        </div>
+      </div>
+
+      {/* the three questions */}
+      <div className="rounded-xl border border-neutral-200 bg-white shadow-sm px-4 py-3 flex flex-wrap items-end gap-x-6 gap-y-3" data-testid="easy-inputs">
+        <div>
+          <div className="text-[10px] font-semibold uppercase tracking-widest text-neutral-500 mb-1">Slab</div>
+          <span className="inline-flex rounded-lg border border-neutral-300 overflow-hidden">
+            {EASY_GROUPS.map((g) => <button key={g.key} type="button" onClick={() => setGroup(g.key)} className={pill(group === g.key)} aria-pressed={group === g.key} title={g.hint} data-testid={`easy-group-${g.key}`}>{g.label}</button>)}
+          </span>
+        </div>
+        <div>
+          <div className="text-[10px] font-semibold uppercase tracking-widest text-neutral-500 mb-1">Area</div>
+          <div className="flex items-baseline gap-1.5">
+            <input type="number" min="0" step="any" value={areaText} onChange={(e) => setAreaText(e.target.value)} aria-label="Slab area in square metres" data-testid="easy-area"
+              className="w-28 rounded-lg border border-neutral-300 px-3 py-1.5 text-right font-mono tabular-nums text-lg font-bold text-neutral-900 focus:outline-none focus:border-orange-500" />
+            <span className="text-sm text-neutral-500">m²</span>
+          </div>
+        </div>
+        {group === "ground" && (
+          <div>
+            <div className="text-[10px] font-semibold uppercase tracking-widest text-neutral-500 mb-1">What does it have?</div>
+            <div className="flex flex-wrap gap-2">
+              {EASY_TICKS.map((t) => (
+                <label key={t.key} className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-sm font-medium cursor-pointer select-none transition-colors ${ticks[t.key] ? "bg-orange-50 border-orange-400 text-neutral-900" : "bg-white border-neutral-300 text-neutral-600 hover:bg-neutral-50"}`} data-testid={`easy-tick-${t.key}`} data-on={ticks[t.key] ? "1" : "0"}>
+                  <input type="checkbox" checked={!!ticks[t.key]} onChange={(e) => setTicks({ ...ticks, [t.key]: e.target.checked })} className="accent-orange-600 w-4 h-4" /> {t.label}
+                </label>
+              ))}
+            </div>
+          </div>
+        )}
+        <div className="ml-auto">
+          <div className="text-[10px] font-semibold uppercase tracking-widest text-neutral-500 mb-1">Margin</div>
+          <div className="flex items-center gap-1" data-testid="easy-margin">
+            <PctInput value={margin} onChange={(v) => setMargin(v)} placeholder={String(Math.round(getDefaultMargin() * 1000) / 10)} className="!w-16" title="Margin on the sell price — blank is the Settings default" />
+            <span className="text-sm text-neutral-500">%</span>
+          </div>
+        </div>
+      </div>
+
+      {data.status === "loading" && <div className="rounded-xl border border-neutral-200 bg-white px-4 py-8 text-center text-neutral-500 text-sm flex items-center justify-center gap-2" data-testid="easy-loading"><Loader2 size={16} className="animate-spin" /> Reading Gradcon's past slabs…</div>}
+      {data.status !== "loading" && data.problems && data.problems.length > 0 && <div className="rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-[12px] px-3 py-2" data-testid="easy-problems">{data.problems.join(" ")}</div>}
+
+      {at && !at.ok && <div className="rounded-xl border border-neutral-200 bg-white px-4 py-8 text-center text-neutral-600" data-testid="easy-empty">{at.why}</div>}
+
+      {at && at.ok && (
+        <>
+          {/* the answer, twice: at the typed area, and the fixed rate card */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="rounded-xl border border-neutral-200 bg-white shadow-sm overflow-hidden" data-testid="easy-at-area">
+              <div data-band="summary" className="bg-neutral-900 text-white px-4 py-2.5 flex items-center justify-between gap-2">
+                <span className="text-sm font-bold uppercase tracking-wide">At your area — {area.toLocaleString("en-AU")} m²</span>
+                <GradeChip grade={at.grade} testId="easy-grade" />
+              </div>
+              <div className="px-4 py-4">
+                <div className="flex items-end justify-between gap-4 flex-wrap">
+                  <div>
+                    <div className="text-[10px] font-semibold uppercase tracking-widest text-neutral-500">Sell rate ({gstWord})</div>
+                    <div className="font-mono tabular-nums text-5xl font-bold text-orange-600 leading-none" data-testid="easy-rate">{money(at.sellPerM2 * k)}<span className="text-xl text-neutral-500 font-semibold"> /m²</span></div>
+                    <div className="mt-1 text-[12px] text-neutral-500" data-testid="easy-range">likely between <b className="text-neutral-700">{money(at.lowSellPerM2 * k)}</b> and <b className="text-neutral-700">{money(at.highSellPerM2 * k)}</b> /m²</div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-[10px] font-semibold uppercase tracking-widest text-neutral-500">Total sell ({gstWord})</div>
+                    <div className="font-mono tabular-nums text-2xl font-bold text-neutral-900" data-testid="easy-total">{money(at.sell * k)}</div>
+                    <div className="text-[12px] text-neutral-500" data-testid="easy-cost">direct cost {money(at.cost * k)} · {money(at.costPerM2 * k)} /m²</div>
+                  </div>
+                </div>
+                <div className="mt-3 text-[12px] text-neutral-600 leading-snug" data-testid="easy-reason">{at.reason}</div>
+                <div className="mt-4 pt-3 border-t border-neutral-100 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <MiniPie title="Direct cost" pie="cost" testId="easy-pie-cost" total={at.cost} k={k} colours={COST_COLOUR}
+                    slices={[{ key: "materials", label: "Materials & supplies", value: at.materials }, { key: "labour", label: "Labour & plant", value: at.labour }].filter((s) => s.value > 0.005)} />
+                  <MiniPie title="Sell price" pie="sell" testId="easy-pie-sell" total={at.sell} k={k} colours={SELL_COLOUR}
+                    slices={[{ key: "cost", label: "Direct cost", value: at.cost }, { key: "margin", label: `Margin · ${pct1(at.margin)}`, value: at.sell - at.cost }].filter((s) => s.value > 0.005)} />
+                </div>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-neutral-200 bg-white shadow-sm overflow-hidden" data-testid="easy-card">
+              <div data-band="summary" className="bg-neutral-900 text-white px-4 py-2.5 flex items-center justify-between gap-2">
+                <span className="text-sm font-bold uppercase tracking-wide">Rate card — standard sizes</span>
+                <span className="text-[11px] text-neutral-300">sell, {gstWord}</span>
+              </div>
+              <div className="px-4 py-3">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="text-[10px] uppercase tracking-widest text-neutral-500">
+                      <th className="text-left font-semibold pb-1">Size</th><th className="text-left font-semibold pb-1 pl-3">Rate per m²</th><th className="text-right font-semibold pb-1">Total</th><th className="text-right font-semibold pb-1 pl-3">Confidence</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {card.map((c) => (
+                      <tr key={c.size} className={`border-t border-neutral-100 ${nearest && nearest.size === c.size ? "bg-orange-50" : ""}`} data-testid="easy-card-row" data-size={c.size} data-nearest={nearest && nearest.size === c.size ? "1" : "0"}>
+                        <td className="py-2 font-mono tabular-nums font-semibold text-neutral-900 whitespace-nowrap">{c.size} m²</td>
+                        <td className="py-2 pl-3">
+                          {c.ok ? (
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono tabular-nums text-lg font-bold text-orange-600 w-24 flex-none" data-testid="easy-card-rate">{money(c.sellPerM2 * k)}</span>
+                              <span className="flex-1 h-2 rounded-full bg-neutral-100 overflow-hidden" aria-hidden="true"><span className="block h-full rounded-full" style={{ width: `${Math.max(4, (c.sellPerM2 / cardMax) * 100)}%`, background: PIE_COLOURS[0] }} /></span>
+                            </div>
+                          ) : <span className="text-neutral-400 text-[12px]">no past slab to base it on</span>}
+                        </td>
+                        <td className="py-2 text-right font-mono tabular-nums text-neutral-900 whitespace-nowrap" data-testid="easy-card-total">{c.ok ? money(c.sell * k) : "—"}</td>
+                        <td className="py-2 pl-3 text-right whitespace-nowrap">{c.ok ? <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-neutral-700" data-testid="easy-card-grade" data-grade={c.grade} title={c.reason}><span className="inline-block w-2.5 h-2.5 rounded-full" style={{ background: GRADE_DOT[c.grade] }} />{c.grade}</span> : null}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <p className="mt-2 text-[12px] text-neutral-500 leading-snug" data-testid="easy-card-note">
+                  The same slab at four fixed sizes. A fixed rate is only right near its own size — a small slab still needs its truck, pump and crew, so it costs more per m².
+                  {nearest ? <> Your {area.toLocaleString("en-AU")} m² is nearest the <b className="text-neutral-700">{nearest.size} m²</b> row.</> : null}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* everything else is folded away */}
+          <div className="flex flex-wrap gap-2" data-testid="easy-folds">
+            {fold("recipe", "What's in a m²")}
+            {fold("slabs", `Similar past slabs (${at.matches.length})`)}
+            {fold("grade", "How the confidence is graded")}
+            {fold("excluded", "Not included")}
+          </div>
+          {open === "recipe" && (
+            <div className="rounded-xl border border-neutral-200 bg-white px-4 py-3 text-[13px]" data-testid="easy-panel-recipe">
+              <p className="text-neutral-500 mb-2">The typical slab among the {at.matches.length} similar past slabs, per m² of slab. These quantities × your area are priced at today's rates through the same costing as a full quote.</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-1">
+                {recipeRows(at.recipe).map((r) => (
+                  <div key={r.label} className="flex items-baseline justify-between gap-2 border-b border-neutral-100 py-1" title={r.note || undefined}>
+                    <span className="text-neutral-700">{r.label}</span><span className="font-mono tabular-nums font-semibold text-neutral-900">{r.value}</span>
+                  </div>
+                ))}
+              </div>
+              <p className="mt-2 text-neutral-600">Labour &amp; plant: <b>{money(at.labour * k)}</b> — {at.labourFrom ? `as ${at.labourFrom.n} past slabs with a similar amount of concrete were priced, at today's crew rates.` : "from the automatic crew plan (too few priced slabs to read it from)."}</p>
+            </div>
+          )}
+          {open === "slabs" && (
+            <div className="rounded-xl border border-neutral-200 bg-white px-4 py-3 text-[13px] overflow-x-auto" data-testid="easy-panel-slabs">
+              <table className="w-full">
+                <thead><tr className="text-[10px] uppercase tracking-widest text-neutral-500"><th className="text-left font-semibold pb-1">Takeoff</th><th className="text-left font-semibold pb-1">Slab</th><th className="text-right font-semibold pb-1">Area</th><th className="text-right font-semibold pb-1">Concrete per m²</th><th className="text-left font-semibold pb-1 pl-4">Has</th></tr></thead>
+                <tbody>
+                  {at.matches.slice().sort((a, b) => a.area - b.area).map((f, i) => (
+                    <tr key={i} className="border-t border-neutral-100" data-testid="easy-slab-row">
+                      <td className="py-1 text-neutral-700">{f.takeoff || "—"}</td><td className="py-1 text-neutral-600">{f.label}</td>
+                      <td className="py-1 text-right font-mono tabular-nums">{Math.round(f.area * 10) / 10} m²</td>
+                      <td className="py-1 text-right font-mono tabular-nums">{Math.round(f.per.concM3 * 1000)} mm</td>
+                      <td className="py-1 pl-4 text-neutral-600">{EASY_TICKS.filter((t) => f.ticks[t.key]).map((t) => t.label).join(", ") || "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {open === "grade" && (
+            <div className="rounded-xl border border-neutral-200 bg-white px-4 py-3 text-[13px] text-neutral-700 space-y-1.5" data-testid="easy-panel-grade">
+              <p><b>High</b> — {EASY_GRADE_RULES.high.slabs} or more similar past slabs, {EASY_GRADE_RULES.high.priced} or more priced slabs of this size, and the figure within {Math.round(EASY_GRADE_RULES.high.within * 100)}% of what those were priced at.</p>
+              <p><b>Medium</b> — {EASY_GRADE_RULES.medium.slabs} or more similar slabs, {EASY_GRADE_RULES.medium.priced} or more priced, and within {Math.round(EASY_GRADE_RULES.medium.within * 100)}%.</p>
+              <p><b>Low</b> — anything less: few slabs like it, or the figure and the past prices disagree.</p>
+              <p className="text-neutral-500">{at.history && at.history.n ? `Past priced slabs of this size: ${at.history.n}, from ${money(at.history.low)} to ${money(at.history.high)} per m² direct (typically ${money(at.history.median)}). Past prices mix slabs with and without beams — the quotes do not record which.` : "No priced slab of this size yet."}</p>
+            </div>
+          )}
+          {open === "excluded" && (
+            <div className="rounded-xl border border-neutral-200 bg-white px-4 py-3 text-[13px] text-neutral-700" data-testid="easy-panel-excluded">
+              <ul className="list-disc pl-5 space-y-0.5">
+                <li>Base course / crushed rock under the slab, and insulation.</li>
+                <li>Footings, piers, walls and columns — this is the slab only.</li>
+                <li>Special finishes (exposed aggregate, polished, coloured) and sealers.</li>
+                <li>Anything the site adds: difficult access, rock, dewatering, traffic management.</li>
+                <li>Overheads and contingency — the sell is the direct cost at the margin above.</li>
+              </ul>
+            </div>
+          )}
+          <p className="text-[11px] text-neutral-400" data-testid="easy-basis">Based on {data.facts.length} past slabs from {data.takeoffs} takeoffs and {data.priced.length} priced slabs from {data.quotes} quotes, at today's rates.</p>
+        </>
+      )}
+    </div>
+  );
+}

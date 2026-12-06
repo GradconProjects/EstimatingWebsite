@@ -3821,6 +3821,130 @@ was missing was a reader. Rules:
 the diff, the drift, the takeoff diff, the history, every tool on a mock
 cloud and the tool loop through `runChat`.
 
+## Cost per m² — the easy quote (its own tab)
+
+Boma for Grady, 6 Dec 2026: "i want to add a cost per sqm tab … rather than run a
+full estimate, Grady can just at the field input area or other options and tick
+some boxes to include some elements and a best educated calculation is done
+considering rates and elements in the main app"; "i dont want lengths of elements
+entered, it should just ask what elements are part of the slab … and it will give
+the rate per sqm with the graded confidence levels"; "i want it as simple as
+possible"; "cards under 20sqm are one of the main reasons why the easy quote was
+conceived"; "show both side by side" (the figure at the typed area AND a fixed
+rate card); "a seperate tab and conspicious … we should later use it to create an
+app for him to use. but that will be stage two"; "visually appealling with no too
+much noise and all that would have caused noise should be rolled up in buttons".
+Rules:
+
+1. **`src/lib/easyQuote.js` is pure, verify-covered and self-contained** (stage
+   two is a standalone app built on this same module — keep React, the DOM and
+   the network out of it). **No quantity, ratio or price in it comes from
+   memory**: every figure is a reading of Gradcon's own past TAKEOFFS, today's
+   RATES and Gradcon's own past QUOTES; with nothing to read it answers
+   `ok: false` with why, never a made-up figure.
+2. **The question is three inputs**: the slab kind (`EASY_GROUPS` — "Ground
+   slab" = raft / slab on ground / basement / waffle pooled, because what tells
+   them apart IS the ticks; "Suspended slab"), the AREA, and for a ground slab
+   the yes / no ticks (`EASY_TICKS`: edge beams, internal beams (strips), edge
+   thickening). Never a length.
+3. **Quantities come from similar past slabs.** `slabFact(inst, takeoffName)`
+   reduces one takeoff slab to `{group, area, ticks, per: {concM3, blindM3,
+   barKg, meshM2, trenchLm, edgeLm, formM2, membraneM2, excM3, spoilM3}, grade,
+   mesh, trench}` — the register's FINAL quantities per m² (waste and laps in);
+   base course, backfill, insulation and counted items are not in it; a precast
+   panel is not a slab. `slabFacts(takeoffs)` counts a copied takeoff's slab
+   once. `matchSlabs(facts, {group, area, ticks})` = the same parts ticked AND
+   similar size — within 2.5× either way (5 needed), else 5× (4), else every
+   slab with those parts; with fewer than 3 slabs carrying exactly those parts
+   the thickening tick is let go, then the beams (`relaxed`: "thickening" /
+   "parts" — said in the reason, and the grade is Low). **Slabs under 20 m² are
+   IN** — they are the point; size-similar matching is what stops them
+   distorting a large slab's rate. `recipeFrom(matches, p)` = each measure's
+   percentile (0.5 = the typical slab) and the grade / mesh / trench product
+   most of them used.
+4. **It is priced through the real costing.** `easyElement(input, recipe)`
+   lays recipe × area on the catalog's own rows as a real element
+   (`newElementItem` of `raft_foundation` when a beam is ticked, else
+   `slab_on_ground`; `suspended_slab`): the concrete grade row, "Blinding
+   concrete", PROCESSED BAR N12 metres (bar kg ÷ the catalog's kg/m), SQUARE
+   MESH m², TRENCH MESH metres (marked `qtyBasis "m"`), FORMWORK "Edgeform" /
+   "Edgeform >400mm deep" (suspended: "Edgeform (suspended)" / "Conventional"),
+   "Vapour barrier", OTHER ALLOWANCES "Excavation" and "Soil removal" (typed).
+   `priceElement(item, rates, marginPct, labour)` → `computeElementCost` (so
+   minimum cartage, the Holcim fees and whole sheets / lengths are billed at
+   THAT size) and `computeElementSell` at the one margin (no overheads or
+   contingency).
+5. **Labour & plant is what similar past slabs were actually priced with** —
+   NOT the live crew prefill. On the live quotes that day the handover plan
+   matched Grady's labour overall (median 1.08×) but was two to three times
+   his figure on slabs under 20 m² (he cuts the crew days by hand).
+   `pricedSlabs(quotes, liveRates)` = every past quote's slab element with an
+   area, full scope only, a copy once: `{group, m2, m3, total, perM2, labour}`
+   (`total` at the rates the quote was priced with; `labour` = its crew sheet
+   at TODAY's crew rates). `labourFit(priced, group)` FITS the size trend from
+   those slabs (slope of ln labour on ln m³, clamped 0–1, null under
+   `LABOUR_FIT_MIN` = 6 — about 0.4–0.5 on the live data; never an assumed
+   exponent) and `labourFor(priced, group, m3)` = the slabs of similar concrete
+   volume (2.5×, else 5×, else all; 3 needed), each one's labour moved to this
+   volume along the trend (no trend: taken as it is), then the typical one.
+   The driver is the slab's CONCRETE, so the ticks reach the labour through the
+   recipe. The figure rides on ONE custom row (`EASY_LABOUR_ROW`), the crew
+   sheet left empty. With fewer than 3 priced slabs the crew prefill plans it
+   (`liveHandover`), the reason says "automatic crew plan" and the grade is Low.
+6. **The grade is High / Medium / Low with its reason in words**
+   (`gradeEasy`, `EASY_GRADE_RULES`): High = 8+ similar past slabs, 5+ priced
+   slabs of this size (`historyNear`: 2.5×, else 5×) and the direct cost per m²
+   within 15% of their median; Medium = 4+, 3+ and within 35%; Low = anything
+   else (few slabs, a tick let go, labour from the crew plan, or the figure and
+   the history disagree). The reason states the counts and the deviation. Past
+   prices mix slabs with and without beams (quotes do not record the ticks) —
+   the grade panel says so. The likely range is the recipe and the labour at
+   their 25th and 75th percentiles.
+7. **Both answers, side by side** (`easyQuote(input, ctx)` → `{at, card}`):
+   `easyQuoteAt` at the typed area, and the SAME question at
+   `EASY_CARD_SIZES` = 5, 10, 20, 50 m² — the fixed rate card, each row with
+   its own grade, the row nearest the typed area marked. A fixed rate is only
+   right near its own size, and the card's note says so.
+8. **The tab** (`EasyQuoteView.jsx`, `easy-*` test ids): Quotes view `easy` —
+   its own ringed tab beside the Dashboard (`quotes-tab-easy`), a ringed
+   **Cost per m²** button in the portal's top navigation (`data-menu="easy"`,
+   `.menu-loud`, `MENU_ROUTES.easy`) and portal tile 09
+   (`data-initial-view="easy"`; `takeInitialView` accepts it). One row of
+   inputs (kind pills, area, tick chips, margin — blank = the Settings
+   default), then two cards: **At your area** (the sell rate per m² large, the
+   likely range, total sell, direct cost small, the grade chip and reason, and
+   two small pies — direct cost = materials / labour & plant; sell = direct
+   cost / margin — through `MarginPie`'s exported `Pie`) and the **Rate card**
+   (size, rate with a bar, total, grade). "ex GST | + GST" re-states every $.
+   **Everything else is folded behind four buttons**, one panel at a time,
+   all closed on open: What's in a m² (`recipeRows`, and where the labour came
+   from), Similar past slabs (the list it used), How the confidence is graded,
+   Not included. The screen draws the library and prices nothing itself
+   (`verify.mjs` pins it).
+9. **Read-only.** `lib/easyQuoteData.js` `loadEasyData(projects, liveRates)`
+   reads every live takeoff (`readAllTakeoffs` in `estimatesRead.js` — the
+   index, then the rows four at a time, cloud then this browser; never one
+   select of them all) and the drawing-free quote summaries
+   (`readQuoteSummariesDetailed`). Nothing is written: no project is made, no
+   takeoff, quote or rate is touched (`verify.mjs` pins the absence of every
+   writer). Refresh reads again.
+10. **Not built (stage two / later)**: the standalone app; saving or printing a
+    budget; "turn into a full quote" (the easy element is a real element, so it
+    is one step away); footings, piers, walls; base course; site conditions.
+`verify.mjs` covers the facts, the dedupe, the matching and its relaxations,
+the recipe, the element's catalog rows, both labour paths, the priced slabs,
+the fitted trend, the grade's thresholds and wording, the rate card and the
+wiring; `test-easy-quote.mjs` proves the tile, the nav button and the tab, the
+figures against the library, the pies, the rate card beside it, each tick, a
+6 m² slab, the margin, GST, the four fold-away panels, the suspended kind and
+that nothing was written (33 checks). The method was also run read-only over
+the live takeoffs and quotes that day (101 past slabs, 57 priced): with edge
+and internal beams ticked (what most past slabs had) the figure sat within
+about ±20% of what similar-size slabs had been priced at from 50 m² up, and
++30–40% at 20 m²; a PLAIN slab reads 30–45% under that history from 50 m² up,
+as it should against prices that mix in slabs with beams; under 10 m² the
+history is 3 priced slabs and the grade says so.
+
 ## Dashboard opens on the open work only
 
 `OPEN_STATUSES` (`lib/planner.js`, used by `Dashboard.jsx`) = Queued, Taking Off, Estimating: the status filter

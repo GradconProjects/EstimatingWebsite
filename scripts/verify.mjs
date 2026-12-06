@@ -23,6 +23,7 @@ import { buildImportFromEstimate, normalizeElementName, geometryForLabel, edgeDe
 import * as importAll from "../src/lib/estimateImport.js";
 import * as EB from "../src/lib/estimateBasis.js";
 import * as costingAll from "../src/lib/costing.js";
+import * as easyQuoteAll from "../src/lib/easyQuote.js";
 import { PROJECT_SORTS, sortProjects, sortValue, defaultSortDir, preferredSortKey, isProjectSortKey } from "../src/lib/projectSort.js";
 
 let passed = 0;
@@ -6963,6 +6964,103 @@ check("The element row shows its SELL rates (Boma for Grady, 6 Dec 2026): sell �
   assert.ok(between(iAct, -1, 'data-testid="element-provisional"') && between(iAct, -1, 'data-testid="element-done"') && between(iAct, -1, 'data-testid="element-rfq"'), "provisional, done and the buttons are the second row");
   assert.ok(!/Total\{cost\.scope/.test(ec), "the Total label is the same on every card — a longer one pushes the ticks out of line");
   assert.match(fs.readFileSync(new URL("../src/App.jsx", import.meta.url), "utf8"), /sellBasis=\{quote\}/);
+});
+
+check("Cost per m² — the easy quote (Boma for Grady, 6 Dec 2026): typical quantities of similar past slabs × the area, priced through the real costing, labour as similar past slabs were priced, a confidence grade, and a fixed rate card beside it", () => {
+  const E = easyQuoteAll, C = costingAll;
+  const rates = C.defaultRates();
+  const near = (x, y, t = 1e-6) => Math.abs(x - y) < t;
+  const L = (g, m, u, q, extra = {}) => ({ materialGroup: g, material: m, unit: u, qty: q * 0.9, finalQty: q, ...extra });
+  const slab = (label, area, t = {}, extra = {}) => ({ label, data: { category: t.edge || t.internal ? "Raft Slab" : "Slab on Ground", thickness: 150, length: 0, width: 0, _autoAreaM2: area, edgeBeamOn: !!t.edge, beamStrips: !!t.internal, edgeThicken: !!t.thicken, ...extra }, results: { lines: [
+    L("Concrete", "N32 concrete", "m³", area * (0.15 + (t.edge ? 0.05 : 0) + (t.internal ? 0.1 : 0))), L("Base/Blinding", "Blinding concrete N20", "m³", area * 0.01), L("Base/Blinding", "Base material (loose)", "m³", area * 0.1),
+    L("Reinforcement", "SL82", "m²", area * 1.1, { weightKg: area * 4 }), L("Reinforcement", "N12", "m", area * 2, { weightKg: area * 1.776 }), L("Reinforcement", "3 Bar-L11TM", "lm", t.edge ? 4 * Math.sqrt(area) : 0, { massPerUnit: 2.2 }),
+    L("Formwork", "Edgeform — perimeter edge formwork", "m", 4 * Math.sqrt(area)), L("Vapour Barrier", "Vapour barrier — 200um polyethylene", "m²", area * 1.1),
+    L("Excavation", "Trench excavation", "m³", t.edge ? area * 0.05 : 0), L("Excavation", "Spoil disposal (loose, bulked)", "m³", t.edge ? area * 0.0575 : 0), L("Excavation", "Backfill", "m³", 9), L("Connections", "Drill & epoxy", "no.", 40),
+  ] } });
+  // ---- one past slab: its size, its parts, its FINAL quantities per m²
+  const f = E.slabFact(slab("Raft A", 100, { edge: true }), "12 Sample St");
+  assert.equal(f.group, "ground"); assert.equal(f.area, 100); assert.deepEqual(f.ticks, { edge: true, internal: false, thicken: false });
+  assert.ok(near(f.per.concM3, 0.2) && near(f.per.blindM3, 0.01) && near(f.per.meshM2, 1.1) && near(f.per.barKg, 1.776) && near(f.per.trenchLm, 0.4) && near(f.per.edgeLm, 0.4) && near(f.per.membraneM2, 1.1) && near(f.per.excM3, 0.05) && near(f.per.spoilM3, 0.0575), "final quantities per m²; base course, backfill and counted items are not in it");
+  assert.equal(f.grade, "32"); assert.equal(f.mesh, "SL82"); assert.equal(f.trench, "3 Bar-L11TM");
+  assert.equal(E.slabFact({ label: "x", data: { category: "Precast Panel", thickness: 150 }, results: { lines: [L("Concrete", "N40 concrete", "m³", 5)] } }), null, "a precast panel is not a slab here");
+  assert.equal(E.slabFact({ label: "x", data: { depth: 600 }, results: { lines: [L("Concrete", "N32 concrete", "m³", 5)] } }), null, "nor is a footing");
+  assert.equal(E.slabFact(slab("no area", 0)), null); assert.equal(E.slabFact({ ...slab("susp", 50), data: { category: "Suspended Slab", suspended: true, thickness: 200, _autoAreaM2: 50 } }).group, "suspended");
+  // ---- the history: sizes 4…200 m², three part combinations; a copied takeoff counts once
+  const sizes = [4, 6, 9, 12, 16, 22, 30, 45, 60, 90, 130, 200], combos = [{}, { edge: true }, { edge: true, internal: true }];
+  const takeoffs = [{ name: "A", instances: sizes.flatMap((a, i) => combos.map((c, j) => slab(`S${a}`, a * (1 + j * 0.03) + i * 0.01, c))) }];
+  const facts = E.slabFacts(takeoffs.concat([{ name: "A (copy)", instances: takeoffs[0].instances }]));
+  assert.equal(facts.length, 36, "the same slab in a copied takeoff is counted once");
+  // ---- matching: the same parts, similar size; a part too few slabs have is let go and said
+  const m20 = E.matchSlabs(facts, { group: "ground", area: 20, ticks: { edge: true } });
+  assert.ok(m20.matches.length >= 5 && m20.matches.every((x) => x.ticks.edge && !x.ticks.internal && x.area >= 20 / 2.5 - 1e-9 && x.area <= 50 + 1e-9) && m20.window === 2.5 && !m20.relaxed, "edge beams only, within 2.5× of 20 m²");
+  const m2 = E.matchSlabs(facts, { group: "ground", area: 2, ticks: {} });
+  assert.ok(m2.matches.length >= 4 && m2.window !== 2.5, "a size with few neighbours widens the window rather than answering from one slab");
+  const mt = E.matchSlabs(facts, { group: "ground", area: 20, ticks: { edge: true, thicken: true } });
+  assert.equal(mt.relaxed, "thickening"); assert.ok(mt.matches.every((x) => x.ticks.edge && !x.ticks.internal));
+  const mp = E.matchSlabs(facts, { group: "ground", area: 20, ticks: { internal: true } });
+  assert.equal(mp.relaxed, "parts", "no past slab with internal beams alone: every ground slab is used, and it says so");
+  assert.equal(E.matchSlabs(facts, { group: "suspended", area: 20, ticks: {} }).matches.length, 0);
+  // ---- the recipe and the real element
+  const rec = E.recipeFrom(m20.matches);
+  assert.ok(near(rec.per.concM3, 0.2) && near(rec.per.meshM2, 1.1) && rec.grade === "32" && rec.mesh === "SL82" && rec.n === m20.matches.length, "the typical slab among the matches");
+  const el = E.easyElement({ group: "ground", ticks: { edge: true }, area: 20 }, rec);
+  assert.equal(el.typeId, "raft_foundation"); assert.equal(E.easyElement({ group: "ground", ticks: {}, area: 20 }, rec).typeId, "slab_on_ground"); assert.equal(E.easyElement({ group: "suspended", area: 20 }, rec).typeId, "suspended_slab");
+  assert.equal(el.measureM2, 20); assert.equal(el.soilAuto, false);
+  Object.keys(el.qtys).forEach((k) => assert.ok(rates[k], `every quantity sits on a real catalog row: ${k}`));
+  assert.ok(near(el.qtys[rateKey("CONCRETE", "32 mpa", "m3")], 4) && near(el.qtys[rateKey("SQUARE MESH", "SL82", "m2")], 22) && near(el.qtys[rateKey("CONCRETE", "Blinding concrete", "m3")], 0.2) && near(el.qtys[rateKey("OTHER ACCESSORIES", "Vapour barrier", "m2")], 22) && near(el.qtys[rateKey("OTHER ALLOWANCES", "Excavation", "m3")], 1));
+  const tkKey = rateKey("TRENCH MESH", "3 Bar-L11TM", "length"); assert.ok(el.qtys[tkKey] > 0 && el.qtyBasis[tkKey] === "m", "trench mesh is in metres, and marked so");
+  const n12kg = catalogAll.FULL_CATALOG.find((c) => c.key === "PROCESSED BAR").products.map((p) => (Array.isArray(p) ? { name: p[0], unitWeight: p[2] } : p)).find((p) => p.name === "N12").unitWeight;
+  assert.ok(n12kg > 0 && near(el.qtys[rateKey("PROCESSED BAR", "N12", "m")], (1.776 * 20) / n12kg, 0.06), "bar kg laid on the N12 row by the catalog's own kg/m");
+  // ---- priced through the real costing; the labour as given, or (none given) the crew plan
+  const pl = E.priceElement(el, rates, 0.25, 5000);
+  assert.ok(near(pl.labour, 5000) && near(pl.cost, pl.materials + 5000) && near(pl.sell, pl.cost / 0.75) && pl.item.tasks.length === 0, "cost = the costing's materials + the labour; sell = cost ÷ (1 − margin)");
+  assert.ok(near(pl.materials, computeElementCost({ ...el, tasks: [], labourAuto: false }, rates, "both").total), "the materials ARE computeElementCost's — minimum cartage and fees included");
+  const pp = E.priceElement(el, rates, 0.25, null);
+  assert.ok(pp.labour > 0 && pp.item.tasks.some((t) => Object.keys(t.qtys || {}).length), "with no priced history the live crew prefill plans the labour");
+  // ---- past priced slabs: full scope only, copies once, labour at today's rates
+  const qslab = (id, typeId, area, m3, days, extra = {}) => { const it = C.newElementItem(catalogAll.ELEMENT_TYPES.find((t) => t.id === typeId)); return { ...it, id, labourAuto: false, measureM2: area, qtys: { [rateKey("CONCRETE", "32 mpa", "m3")]: m3 }, tasks: it.tasks.map((t, i) => (i === 0 ? { ...t, qtys: { concreter_day: days } } : t)), ...extra }; };
+  const areas = [5, 8, 14, 20, 28, 45, 70, 110, 180];
+  const quotes = [{ projectName: "P", items: areas.map((a, i) => qslab(`q${i}`, i % 2 ? "raft_foundation" : "slab_on_ground", a, a * 0.2, 2 * Math.sqrt(a * 0.2) * 4)) }, { projectName: "P (copy)", items: [qslab("c", "raft_foundation", 20, 4, 99)] },
+    { projectName: "Labour only", scope: "labour", items: [qslab("l", "raft_foundation", 33, 6, 5)] }, { projectName: "No area", items: [qslab("n", "raft_foundation", 0, 6, 5)] }];
+  const priced = E.pricedSlabs(quotes, rates);
+  assert.equal(priced.length, 9, "nine slabs: the copy, the labour-only one and the one with no area are left out");
+  assert.ok(priced.every((r) => r.group === "ground" && r.labour > 0 && near(r.perM2, r.total / r.m2)));
+  const fit = E.labourFit(priced, "ground");
+  assert.ok(fit && near(fit.b, 0.5, 1e-6) && fit.n === 9, "the size trend is FITTED from the quotes: labour ∝ √(concrete) here");
+  assert.equal(E.labourFit(priced.slice(0, 5), "ground"), null, "under six priced slabs no trend is trusted");
+  const lf = E.labourFor(priced, "ground", 4);
+  assert.ok(lf && near(lf.labour, priced.find((r) => r.m2 === 20).labour, 1e-6) && lf.n >= 3, "labour for 4 m³ = what a 4 m³ slab was priced with (others moved along the trend agree)");
+  assert.equal(E.labourFor(priced.slice(0, 2), "ground", 4), null); assert.equal(E.labourFor(priced, "suspended", 4), null);
+  const hn = E.historyNear(priced, "ground", 20);
+  assert.ok(hn.n >= 3 && hn.low <= hn.median && hn.median <= hn.high);
+  // ---- the grade and its reason
+  const g = (o) => E.gradeEasy({ nMatch: 10, relaxed: null, hist: { n: 6, median: 400 }, costPerM2: 420, ...o });
+  assert.equal(g({}).grade, "High"); assert.match(g({}).reason, /^High: 10 similar past slabs; 6 priced slabs of this size, typically \$400\/m² direct — this is 5% above that\.$/);
+  assert.equal(g({ costPerM2: 500 }).grade, "Medium"); assert.equal(g({ nMatch: 5 }).grade, "Medium"); assert.equal(g({ hist: { n: 4, median: 400 } }).grade, "Medium");
+  assert.equal(g({ costPerM2: 600 }).grade, "Low"); assert.equal(g({ nMatch: 3 }).grade, "Low"); assert.equal(g({ relaxed: "thickening" }).grade, "Low"); assert.equal(g({ hist: { n: 0 } }).grade, "Low");
+  assert.equal(g({ labourPlanned: true }).grade, "Low"); assert.match(g({ labourPlanned: true }).reason, /automatic crew plan/); assert.match(g({ hist: null }).reason, /no priced slab of this size/);
+  // ---- the whole answer: at the area, and the rate card
+  const ctx = { facts, priced, rates, marginPct: 0.25 };
+  const q = E.easyQuote({ group: "ground", area: 20, ticks: { edge: true } }, ctx);
+  assert.ok(q.at.ok && near(q.at.sell, q.at.cost / 0.75) && near(q.at.sellPerM2, q.at.sell / 20) && q.at.lowSellPerM2 <= q.at.sellPerM2 && q.at.highSellPerM2 >= q.at.sellPerM2 && q.at.labourFrom && near(q.at.cost, q.at.materials + q.at.labour));
+  assert.deepEqual(q.card.map((c) => c.size), [5, 10, 20, 50]); assert.ok(near(q.card[2].sellPerM2, q.at.sellPerM2), "at 20 m² the two agree");
+  assert.ok(q.card[0].sellPerM2 > q.card[1].sellPerM2 && q.card[1].sellPerM2 > q.card[2].sellPerM2 && q.card[2].sellPerM2 > q.card[3].sellPerM2, "a small slab is dearer per m² — the minimum charges and the crew do not shrink with it");
+  assert.ok(E.easyQuoteAt({ group: "ground", area: 20, ticks: { edge: true, internal: true } }, ctx).costPerM2 > q.at.costPerM2 && q.at.costPerM2 > E.easyQuoteAt({ group: "ground", area: 20, ticks: {} }, ctx).costPerM2, "each part ticked adds what past slabs with it carried");
+  assert.equal(E.easyQuoteAt({ group: "ground", area: 0 }, ctx).ok, false); assert.equal(E.easyQuoteAt({ group: "suspended", area: 20 }, ctx).ok, false); assert.match(E.easyQuoteAt({ group: "suspended", area: 20 }, ctx).why, /No past suspended slab/);
+  assert.ok(E.recipeRows(q.at.recipe).some((r) => /Concrete \(N32\)/.test(r.label) && r.value === "200 mm"));
+  // ---- the wiring: its own conspicuous tab; the screen draws the library and prices nothing; the readings write nothing
+  const app = fs.readFileSync(new URL("../src/App.jsx", import.meta.url), "utf8");
+  assert.match(app, /\{ key: "easy", label: "Cost per m²", Icon: Calculator, loud: true \}/); assert.match(app, /view === "easy" && <EasyQuoteView projects=\{projects\} rates=\{rates\} \/>/); assert.match(app, /initial === "drive" \|\| initial === "easy"/);
+  const view = fs.readFileSync(new URL("../src/components/EasyQuoteView.jsx", import.meta.url), "utf8");
+  assert.match(view, /easyQuote\(\{ group, area, ticks \}, \{ facts: data\.facts, priced: data\.priced, rates, marginPct: m \}\)/); assert.ok(!/computeElementCost|computeRowTotal|sellAtMargin|liveHandover/.test(view), "the screen prices nothing itself");
+  for (const id of ["easy-at-area", "easy-card", "easy-rate", "easy-reason", "easy-card-row", "easy-gst-inc", "easy-margin"]) assert.ok(view.includes(`data-testid="${id}"`), id);
+  assert.match(view, /<GradeChip grade=\{at\.grade\} testId="easy-grade" \/>/);
+  assert.match(view, /fold\("recipe"/); assert.match(view, /fold\("slabs"/); assert.match(view, /fold\("grade"/); assert.match(view, /fold\("excluded"/);
+  const loader = fs.readFileSync(new URL("../src/lib/easyQuoteData.js", import.meta.url), "utf8") + fs.readFileSync(new URL("../src/lib/easyQuote.js", import.meta.url), "utf8");
+  assert.ok(!/writeQuote|patchQuoteFields|localStorage\.setItem|\.upsert\(|\.update\(|\.insert\(/.test(loader), "read-only: no project, takeoff or rate is written");
+  assert.match(fs.readFileSync(new URL("../src/lib/estimatesRead.js", import.meta.url), "utf8"), /export async function readAllTakeoffs\(deps = \{\}\)/);
+  const shell = fs.readFileSync(new URL("../portal/portal-shell.html", import.meta.url), "utf8");
+  assert.match(shell, /<button data-menu="easy" class="menu-loud"/); assert.match(shell, /easy:\s+\{ target:'quotes',\s+view:'easy' \}/); assert.match(shell, /class="panel-btn" data-target="quotes" data-initial-view="easy"/); assert.match(shell, /\.app-menu button\.menu-loud\{/);
 });
 
 if (process.exitCode) {
