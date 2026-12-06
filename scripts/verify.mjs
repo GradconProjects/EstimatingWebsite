@@ -6954,6 +6954,14 @@ check("The element row shows its SELL rates (Boma for Grady, 6 Dec 2026): sell �
   // the geometry sits in its OWN column, apart from the rates (same day: "geometry and measurements and quantities should be separately shown")
   assert.match(ec, /data-testid="element-geometry"/); assert.match(ec, /<th className="text-left font-medium pt-1 pr-2">Geometry<\/th>/); assert.match(ec, /Sell rate<\/th>/);
   assert.match(ec, /\)\) : unitRates\.length > 0 && \(/, "without the basis the row is the cost benchmark it was");
+  // the band is two blocks: the name on the left; on the right the SETTINGS row over the state · total · buttons row,
+  // in fixed-width cells so they line up from card to card (Boma, 6 Dec 2026: "rearrange these as they look too jumbled up")
+  for (const id of ["element-band", "element-controls", "element-settings", "element-actions", "element-ticks", "element-total", "element-buttons", "element-rates-empty"]) assert.ok(ec.includes(`data-testid="${id}"`), id);
+  const iSet = ec.indexOf('data-testid="element-settings"'), iAct = ec.indexOf('data-testid="element-actions"');
+  const between = (a, b, t) => { const i = ec.indexOf(t); return i > a && (b < 0 || i < b); };
+  assert.ok(between(iSet, iAct, 'data-testid="element-stage"') && between(iSet, iAct, 'data-testid="element-package"') && between(iSet, iAct, 'aria-label="Element scope"'), "stage, package and scope are the settings row");
+  assert.ok(between(iAct, -1, 'data-testid="element-provisional"') && between(iAct, -1, 'data-testid="element-done"') && between(iAct, -1, 'data-testid="element-rfq"'), "provisional, done and the buttons are the second row");
+  assert.ok(!/Total\{cost\.scope/.test(ec), "the Total label is the same on every card — a longer one pushes the ticks out of line");
   assert.match(fs.readFileSync(new URL("../src/App.jsx", import.meta.url), "utf8"), /sellBasis=\{quote\}/);
 });
 

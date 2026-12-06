@@ -6304,6 +6304,28 @@ if Estimates gains an element type Quotes already has a match for.
   same handler the Quote Summary rail's drag uses). The order is
   `quote.items` itself, so the rail, the print report and the export follow
   it — never keep a second, display-only order anywhere.
+- **The element card's band is two blocks, and its controls line up from card
+  to card** (Boma, 6 Dec 2026, on the band's right-hand side: "rearrange
+  these as they look too jumbled up" — Stage, Provisional and Scope sat on
+  one line, Done, a "TOTAL" label stacked over the figure, stacked arrows and
+  the buttons on the next, and nothing was at the same place on two cards).
+  `element-band` = LEFT (the breadcrumb over the name, which grows) and RIGHT
+  (`element-controls`, flex-none, right-aligned): the **settings** row
+  (`element-settings`: Stage, Package, Scope — fixed-width selects) over the
+  **state · total · buttons** row (`element-actions`: `element-ticks` =
+  Provisional and Done, Done a fixed width so "✓ Done" never shifts it;
+  `element-total` = "Total" and the figure on ONE line in a fixed-width,
+  right-aligned cell; `element-buttons` = RFQ, the two move arrows side by
+  side, copy, remove). The Total label is the same on every card — a scope
+  that is not labour + materials is stated by the Scope select above it and
+  on the figure's hover. On a narrow card the right block drops under the
+  name and its groups wrap whole, never inside themselves. **An element with
+  nothing priced keeps the side panel's place** (`element-rates-empty`, a
+  dashed "Not priced yet" box) so every card is the same width. This
+  supersedes the row-by-row placement described below (Scope "top-right
+  corner", Done "beside the name"): Done is still on the name's row, to its
+  right. `test-band-layout.mjs` measures the alignment at 2400, 1600 and
+  1280 px and on a packaged project (36 checks).
 - **The element card's blue band wraps** (`ElementCard.jsx`, 7 Oct 2026,
   Grady: "i want the blue bands responsive so that i can easily see the
   names of elements working on"): row 1 is the breadcrumb with the element

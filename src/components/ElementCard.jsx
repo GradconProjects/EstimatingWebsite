@@ -342,14 +342,13 @@ export default function ElementCard({ item, rates, onChange, onRemove, onDuplica
         <button onClick={() => setCardOpen(!cardOpen)} className="text-blue-300 hover:text-white transition-colors flex-none">
           {cardOpen ? <ChevronDown size={18} /> : <ChevronRight size={18} />}
         </button>
-        <div className="flex-1 min-w-0">
-          {/* Row 1: breadcrumb on the left, the element's scope tucked into
-              the band's top-right corner as a small muted control (Grady,
-              7 Oct 2026: "placed at the top right hand corner of each band
-              so it is not imposing"). The project's scope reads muted blue;
-              an element that differs from the project reads orange. */}
-          <div className="flex items-center gap-3">
-            <div className="flex-1 min-w-0 text-[10px] uppercase tracking-widest text-blue-300 font-semibold flex items-center gap-1.5">
+        {/* The band, in two blocks (Boma, 6 Dec 2026: "rearrange these as they look too jumbled up"). LEFT: where the element
+            sits and its name. RIGHT: two rows that line up from one card to the next — the SETTINGS (stage, package,
+            scope: fixed-width selects) over the STATE and ACTIONS (provisional, done · the total · RFQ, move, copy,
+            remove: fixed-width cells, right-aligned). On a narrow card the right block drops under the name. */}
+        <div className="flex-1 min-w-0 flex flex-wrap items-stretch gap-x-5 gap-y-2" data-testid="element-band">
+          <div className="flex-1 min-w-[14rem] basis-72 flex flex-col justify-center gap-0.5">
+            <div className="min-w-0 text-[10px] uppercase tracking-widest text-blue-300 font-semibold flex items-center gap-1.5">
               <span className="truncate">{item.category} {item.category && item.section ? "›" : ""} {item.section}</span>
               {isProvisional(item) && (
                 <span className="inline-flex items-center px-1.5 rounded bg-amber-400 text-blue-950 font-bold normal-case tracking-normal text-[10px]" title="Provisional sum" data-testid="provisional-tag">Provisional sum</span>
@@ -360,106 +359,111 @@ export default function ElementCard({ item, rates, onChange, onRemove, onDuplica
                 </span>
               )}
             </div>
-            {stage && onStage && (
-              <label className="flex-none flex items-center gap-1 text-[10px] uppercase tracking-widest text-blue-400" onClick={(e) => e.stopPropagation()} title={stage.source === "auto" ? `Stage: ${stage.title} — read from the element's name and type. Choose one to place it yourself; the Quote Summary and the Tender Quote follow.` : `Stage: ${stage.title} — placed by hand. "Auto" puts it back on the rule.`}>
-                <span className="inline-block w-2.5 h-2.5 rounded-full flex-none" style={{ background: stageColours[stage.key] || "#737373" }} />
-                <span>Stage</span>
+            <textarea
+              ref={labelRef}
+              rows={1}
+              value={item.label}
+              onChange={(e) => setLabel(e.target.value.replace(/[\r\n]+/g, " "))}
+              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); } }}
+              title={item.label}
+              aria-label="Element name"
+              className="block w-full min-w-0 resize-none overflow-hidden bg-transparent border-0 p-0 text-white font-semibold text-[15px] leading-snug focus:outline-none focus:underline decoration-orange-400"
+            />
+          </div>
+          <div className="flex-none ml-auto max-w-full flex flex-col justify-center gap-1.5" data-testid="element-controls">
+            {/* settings: where it belongs and how it is charged */}
+            <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1" data-testid="element-settings">
+              {stage && onStage && (
+                <label className="flex-none flex items-center gap-1 text-[10px] uppercase tracking-widest text-blue-400" onClick={(e) => e.stopPropagation()} title={stage.source === "auto" ? `Stage: ${stage.title} — read from the element's name and type. Choose one to place it yourself; the Quote Summary and the Tender Quote follow.` : `Stage: ${stage.title} — placed by hand. "Auto" puts it back on the rule.`}>
+                  <span className="inline-block w-2.5 h-2.5 rounded-full flex-none" style={{ background: stageColours[stage.key] || "#737373" }} />
+                  <span>Stage</span>
+                  <select
+                    value={stage.source === "auto" ? "" : stage.key}
+                    onChange={(e) => onStage(e.target.value)}
+                    className={`bg-transparent border border-blue-800/70 hover:border-blue-600 rounded px-1 py-0 text-[10px] normal-case tracking-normal font-medium focus:outline-none focus:border-orange-400 w-[8.75rem] ${stage.source === "auto" ? "text-blue-300" : "text-white"}`}
+                    aria-label="Element stage"
+                    data-testid="element-stage"
+                    data-stage={stage.key}
+                    data-source={stage.source}
+                  >
+                    <option value="">{stage.source === "auto" ? `${stage.title} (auto)` : "Auto"}</option>
+                    {stageOptions.map((s) => <option key={s.key} value={s.key}>{s.title}</option>)}
+                  </select>
+                </label>
+              )}
+              {packages.length > 0 && onAssignPackage && (
+                <label className="flex-none flex items-center gap-1 text-[10px] uppercase tracking-widest text-blue-400" onClick={(e) => e.stopPropagation()} title="The package this element belongs to — the package sums add up to the project, and the Tender Quote can price them apart (lib/packages.js)">
+                  {packageColour && <span className="inline-block w-2.5 h-2.5 rounded-full flex-none" style={{ background: packageColour }} />}
+                  <span>Package</span>
+                  <select
+                    value={packages.some((p) => p.id === item.packageId) ? item.packageId : ""}
+                    onChange={(e) => onAssignPackage(e.target.value)}
+                    className={`bg-transparent border border-blue-800/70 hover:border-blue-600 rounded px-1 py-0 text-[10px] normal-case tracking-normal font-medium focus:outline-none focus:border-orange-400 w-[8.75rem] ${packages.some((p) => p.id === item.packageId) ? "text-blue-200" : "text-amber-300"}`}
+                    aria-label="Element package"
+                    data-testid="element-package"
+                  >
+                    <option value="">Unassigned</option>
+                    {packages.map((p) => <option key={p.id} value={p.id}>{p.name || "Package"}</option>)}
+                  </select>
+                </label>
+              )}
+              <label className="flex-none flex items-center gap-1 text-[10px] uppercase tracking-widest text-blue-400" onClick={(e) => e.stopPropagation()} title={`Scope of this element: ${scopeLabel(cost.scope)}. "Project" follows the quote's own scope (${scopeLabel(elementScope({}, projectScope))}).`}>
+                <span>Scope</span>
                 <select
-                  value={stage.source === "auto" ? "" : stage.key}
-                  onChange={(e) => onStage(e.target.value)}
-                  className={`bg-transparent border border-blue-800/70 hover:border-blue-600 rounded px-1 py-0 text-[10px] normal-case tracking-normal font-medium focus:outline-none focus:border-orange-400 max-w-[10rem] ${stage.source === "auto" ? "text-blue-300" : "text-white"}`}
-                  aria-label="Element stage"
-                  data-testid="element-stage"
-                  data-stage={stage.key}
-                  data-source={stage.source}
+                  value={item.scope && item.scope !== "inherit" && SCOPE_KEYS.includes(item.scope) ? item.scope : "inherit"}
+                  onChange={(e) => patch((it) => ({ ...it, scope: e.target.value === "inherit" ? undefined : e.target.value }))}
+                  className={`bg-transparent border border-blue-800/70 hover:border-blue-600 rounded px-1 py-0 text-[10px] normal-case tracking-normal font-medium focus:outline-none focus:border-orange-400 w-[11rem] ${item.scope && item.scope !== "inherit" ? "text-orange-300" : "text-blue-300"}`}
+                  aria-label="Element scope"
                 >
-                  <option value="">{stage.source === "auto" ? `${stage.title} (auto)` : "Auto"}</option>
-                  {stageOptions.map((s) => <option key={s.key} value={s.key}>{s.title}</option>)}
+                  <option value="inherit">Project ({scopeLabel(elementScope({}, projectScope))})</option>
+                  {QUOTE_SCOPES.map((sc) => <option key={sc.key} value={sc.key}>{sc.short}</option>)}
                 </select>
               </label>
-            )}
-            {packages.length > 0 && onAssignPackage && (
-              <label className="flex-none flex items-center gap-1 text-[10px] uppercase tracking-widest text-blue-400" onClick={(e) => e.stopPropagation()} title="The package this element belongs to — the package sums add up to the project, and the Tender Quote can price them apart (lib/packages.js)">
-                {packageColour && <span className="inline-block w-2.5 h-2.5 rounded-full flex-none" style={{ background: packageColour }} />}
-                <span>Package</span>
-                <select
-                  value={packages.some((p) => p.id === item.packageId) ? item.packageId : ""}
-                  onChange={(e) => onAssignPackage(e.target.value)}
-                  className={`bg-transparent border border-blue-800/70 hover:border-blue-600 rounded px-1 py-0 text-[10px] normal-case tracking-normal font-medium focus:outline-none focus:border-orange-400 max-w-[11rem] ${packages.some((p) => p.id === item.packageId) ? "text-blue-200" : "text-amber-300"}`}
-                  aria-label="Element package"
-                  data-testid="element-package"
-                >
-                  <option value="">Unassigned</option>
-                  {packages.map((p) => <option key={p.id} value={p.id}>{p.name || "Package"}</option>)}
-                </select>
+            </div>
+            {/* state · total · actions */}
+            <div className="flex flex-wrap items-center justify-end gap-x-5 gap-y-1.5" data-testid="element-actions">
+              <div className="flex-none flex items-center gap-3" data-testid="element-ticks">
+              <label className={`flex-none flex items-center gap-1.5 text-[11px] uppercase tracking-widest cursor-pointer ${isProvisional(item) ? "text-amber-300" : "text-blue-300"}`} onClick={(e) => e.stopPropagation()} title="Provisional sum: priced and carried in the total, but listed as PROVISIONAL on the card, the summary, the print report, the exports and the tender's line item" data-testid="element-provisional">
+                <input type="checkbox" checked={isProvisional(item)} onChange={(e) => patch((it) => ({ ...it, provisional: e.target.checked || undefined }))} className="accent-amber-400 w-4 h-4" aria-label="Provisional sum" />
+                <span>Provisional</span>
               </label>
-            )}
-            <label className={`flex-none flex items-center gap-1 text-[10px] uppercase tracking-widest cursor-pointer ${isProvisional(item) ? "text-amber-300" : "text-blue-400"}`} onClick={(e) => e.stopPropagation()} title="Provisional sum: priced and carried in the total, but listed as PROVISIONAL on the card, the summary, the print report, the exports and the tender's line item" data-testid="element-provisional">
-              <input type="checkbox" checked={isProvisional(item)} onChange={(e) => patch((it) => ({ ...it, provisional: e.target.checked || undefined }))} className="accent-amber-400" aria-label="Provisional sum" />
-              <span>Provisional</span>
-            </label>
-            <label className="flex-none flex items-center gap-1 text-[10px] uppercase tracking-widest text-blue-400" onClick={(e) => e.stopPropagation()} title={`Scope of this element: ${scopeLabel(cost.scope)}. "Project" follows the quote's own scope (${scopeLabel(elementScope({}, projectScope))}).`}>
-              <span>Scope</span>
-              <select
-                value={item.scope && item.scope !== "inherit" && SCOPE_KEYS.includes(item.scope) ? item.scope : "inherit"}
-                onChange={(e) => patch((it) => ({ ...it, scope: e.target.value === "inherit" ? undefined : e.target.value }))}
-                className={`bg-transparent border border-blue-800/70 hover:border-blue-600 rounded px-1 py-0 text-[10px] normal-case tracking-normal font-medium focus:outline-none focus:border-orange-400 ${item.scope && item.scope !== "inherit" ? "text-orange-300" : "text-blue-300"}`}
-                aria-label="Element scope"
-              >
-                <option value="inherit">Project ({scopeLabel(elementScope({}, projectScope))})</option>
-                {QUOTE_SCOPES.map((sc) => <option key={sc.key} value={sc.key}>{sc.short}</option>)}
-              </select>
-            </label>
+              {/* Done: on the name's row, to its right (Grady, 22 Oct 2026) — a fixed width, so "✓ Done" never shifts the row */}
+              <label className={`flex-none w-[4.75rem] flex items-center gap-1.5 text-[11px] uppercase tracking-widest cursor-pointer ${isDone(item) ? "text-emerald-300" : "text-blue-300"}`} onClick={(e) => e.stopPropagation()} title={isDone(item) ? `Marked done by ${item.done.by || "someone"} ${whenLabel(item.done.at)} — untick to reopen` : "Tick when this element is finished — the project then shows where you left off"} data-testid="element-done">
+                <input type="checkbox" checked={isDone(item)} onChange={(e) => patch((it) => ({ ...it, ...donePatch(e.target.checked, me) }))} className="accent-emerald-500 w-4 h-4" aria-label="Element done" />
+                <span>{isDone(item) ? "✓ Done" : "Done"}</span>
+              </label>
+              </div>
+              {/* the label stays "Total" on every card (a longer one would push the ticks out of line); a scope that is not
+                  labour + materials is stated by the Scope select right above and on this figure's hover */}
+              <div className="flex-none min-w-[10rem] flex items-baseline justify-end gap-2" data-testid="element-total" title={cost.scope !== "both" ? `Total — ${scopeLabel(cost.scope)}` : "Total — direct cost of this element"}>
+                <span className="text-[10px] uppercase tracking-widest text-blue-300">Total</span>
+                <span className="font-mono tabular-nums text-lg leading-none font-bold text-orange-400">{money2(cost.total)}</span>
+              </div>
+              <div className="flex-none flex items-center gap-2" data-testid="element-buttons">
+                {onRfq && (
+                  <button onClick={onRfq} title="Request quotations for this element — choose contractors from the Register, approve one draft each, send separately" className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white/15 hover:bg-white/30 text-white text-[11px] font-semibold tracking-wide transition-colors flex-none" data-testid="element-rfq">
+                    <Mail size={14} /> RFQ
+                  </button>
+                )}
+                {(onMoveUp !== undefined || onMoveDown !== undefined) && (
+                  <div className="flex items-center flex-none" aria-label="Reorder">
+                    <button onClick={onMoveUp || undefined} disabled={!onMoveUp} title="Move up" className="text-blue-300 hover:text-white disabled:opacity-25 disabled:hover:text-blue-300 transition-colors leading-none p-0.5">
+                      <ArrowUp size={15} />
+                    </button>
+                    <button onClick={onMoveDown || undefined} disabled={!onMoveDown} title="Move down" className="text-blue-300 hover:text-white disabled:opacity-25 disabled:hover:text-blue-300 transition-colors leading-none p-0.5">
+                      <ArrowDown size={15} />
+                    </button>
+                  </div>
+                )}
+                <button onClick={onDuplicate} title="Duplicate" className="text-blue-300 hover:text-white transition-colors flex-none p-0.5">
+                  <Copy size={16} />
+                </button>
+                <button onClick={onRemove} title="Remove" className="text-blue-300 hover:text-red-400 transition-colors flex-none p-0.5">
+                  <Trash2 size={16} />
+                </button>
+              </div>
+            </div>
           </div>
-          {/* Row 2: the name takes the whole width when the total and the
-              buttons would squeeze it (flex-wrap: they drop to a line below,
-              right-aligned); on a wide card they sit beside it. */}
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-          <div className="flex-1 min-w-[14rem] basis-72 flex items-center gap-3">
-          <textarea
-            ref={labelRef}
-            rows={1}
-            value={item.label}
-            onChange={(e) => setLabel(e.target.value.replace(/[\r\n]+/g, " "))}
-            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); } }}
-            title={item.label}
-            aria-label="Element name"
-            className="block flex-1 min-w-0 resize-none overflow-hidden bg-transparent border-0 p-0 text-white font-semibold text-[15px] leading-snug focus:outline-none focus:underline decoration-orange-400"
-          />
-          {/* Done: centred beside the name (Grady, 22 Oct 2026: "centered vertically and horizontally to the rhs of the element name") */}
-          <label className={`flex-none self-center flex items-center gap-1.5 text-[11px] uppercase tracking-widest cursor-pointer ${isDone(item) ? "text-emerald-300" : "text-blue-300"}`} onClick={(e) => e.stopPropagation()} title={isDone(item) ? `Marked done by ${item.done.by || "someone"} ${whenLabel(item.done.at)} — untick to reopen` : "Tick when this element is finished — the project then shows where you left off"} data-testid="element-done">
-            <input type="checkbox" checked={isDone(item)} onChange={(e) => patch((it) => ({ ...it, ...donePatch(e.target.checked, me) }))} className="accent-emerald-500 w-4 h-4" aria-label="Element done" />
-            <span>{isDone(item) ? "✓ Done" : "Done"}</span>
-          </label>
-        </div>
-        <div className="flex items-center gap-3 ml-auto flex-none">
-        <div className="text-right flex-none">
-          <div className="text-[10px] uppercase tracking-widest text-blue-300">Total{cost.scope !== "both" ? ` · ${scopeLabel(cost.scope)}` : ""}</div>
-          <div className="font-mono tabular-nums text-lg font-bold text-orange-400">{money2(cost.total)}</div>
-        </div>
-        {(onMoveUp !== undefined || onMoveDown !== undefined) && (
-          <div className="flex flex-col flex-none -my-1" aria-label="Reorder">
-            <button onClick={onMoveUp || undefined} disabled={!onMoveUp} title="Move up" className="text-blue-300 hover:text-white disabled:opacity-25 disabled:hover:text-blue-300 transition-colors leading-none p-0.5">
-              <ArrowUp size={14} />
-            </button>
-            <button onClick={onMoveDown || undefined} disabled={!onMoveDown} title="Move down" className="text-blue-300 hover:text-white disabled:opacity-25 disabled:hover:text-blue-300 transition-colors leading-none p-0.5">
-              <ArrowDown size={14} />
-            </button>
-          </div>
-        )}
-        {onRfq && (
-          <button onClick={onRfq} title="Request quotations for this element — choose contractors from the Register, approve one draft each, send separately" className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white/15 hover:bg-white/30 text-white text-[11px] font-semibold tracking-wide transition-colors flex-none" data-testid="element-rfq">
-            <Mail size={14} /> RFQ
-          </button>
-        )}
-        <button onClick={onDuplicate} title="Duplicate" className="text-blue-300 hover:text-white transition-colors flex-none">
-          <Copy size={16} />
-        </button>
-        <button onClick={onRemove} title="Remove" className="text-blue-300 hover:text-red-400 transition-colors flex-none">
-          <Trash2 size={16} />
-        </button>
-        </div>
-        </div>
         </div>
       </div>
 
@@ -738,7 +742,7 @@ export default function ElementCard({ item, rates, onChange, onRemove, onDuplica
     {/* The row's rates (Boma for Grady, 6 Dec 2026): with `sellBasis` the panel leads with the element's SELL — its total,
         then the sell rate per measure entered in Project Geometry — and keeps the cost rate small underneath. Without
         it the panel is the cost benchmark it was. */}
-    {sellRates ? (sellRates.sell > 0 && (
+    {sellRates ? (sellRates.sell > 0 ? (
       <div
         data-band="labour"
         data-testid="element-rates"
@@ -782,6 +786,9 @@ export default function ElementCard({ item, rates, onChange, onRemove, onDuplica
           <div className="text-[10px] leading-snug text-amber-300 whitespace-normal" data-testid="element-no-measure">No measure yet — enter its No., lm or m² in Project Geometry for a sell rate.</div>
         )}
       </div>
+    ) : (
+      /* nothing priced yet: the panel's place is kept, so every card is the same width and the bands line up */
+      <div className={`hidden md:flex w-64 flex-none rounded-xl border border-dashed border-neutral-300 items-center justify-center px-3 py-2 text-[11px] text-neutral-400 ${cardOpen ? "self-start" : "self-stretch"}`} data-testid="element-rates-empty">Not priced yet</div>
     )) : unitRates.length > 0 && (
       <div
         data-band="labour"
