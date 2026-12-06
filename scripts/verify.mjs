@@ -7058,11 +7058,65 @@ check("Cost per m² — the easy quote (Boma for Grady, 6 Dec 2026): typical qua
   const app = fs.readFileSync(new URL("../src/App.jsx", import.meta.url), "utf8");
   assert.match(app, /\{ key: "easy", label: "Quick Quote", Icon: Calculator, loud: true \}/); assert.match(app, /view === "easy" && <EasyQuoteView projects=\{projects\} rates=\{rates\} budgets=\{easyBudgets\} setBudgets=\{setEasyBudgets\} onCreateQuote=\{createFromEasy\} defaultStatus=\{prefStatus\(\)\} me=\{workUser\(portalUser\(\)\)\} \/>/); assert.match(app, /initial === "drive" \|\| initial === "easy"/);
   const view = fs.readFileSync(new URL("../src/components/EasyQuoteView.jsx", import.meta.url), "utf8");
-  assert.match(view, /easyQuote\(\{ group, area, ticks \}, \{ facts: data\.facts, priced: data\.priced, rates, marginPct: m \}\)/); assert.ok(!/computeElementCost|computeRowTotal|sellAtMargin|liveHandover/.test(view), "the screen prices nothing itself");
+  assert.match(view, /easyQuote\(\{ group, area, ticks \}, \{ facts: data\.facts, priced: data\.priced, rates, marginPct: m, fp: fpO \}\)/); assert.ok(!/computeElementCost|computeRowTotal|sellAtMargin|liveHandover/.test(view), "the screen prices nothing itself");
   for (const id of ["easy-at-area", "easy-card", "easy-rate", "easy-reason", "easy-card-row", "easy-gst-inc", "easy-margin"]) assert.ok(view.includes(`data-testid="${id}"`), id);
   assert.match(view, /<GradeChip grade=\{at\.grade\} testId="easy-grade" \/>/);
   // the three confidence levels are on the card, the earned one lit ("show the different confidence levels")
   assert.match(view, /<GradeLevels grade=\{at\.grade\} \/>/); assert.match(view, /data-testid="easy-level" data-level=\{l\.key\} data-on=/); assert.match(view, /> Quick Quote<\/h1>/);
+  // ---- the SECOND figure, from first principles (Boma, 6 Dec 2026: "two values … another system that calculates from first principles in the background"; "use a default slab thickness of 175mm")
+  assert.equal(E.EASY_FP_DEFAULTS.thicknessMm, 175); assert.deepEqual([E.EASY_FP_DEFAULTS.edgeBeamWidthMm, E.EASY_FP_DEFAULTS.edgeBeamBelowMm, E.EASY_FP_DEFAULTS.intBeamWidthMm, E.EASY_FP_DEFAULTS.intBeamBelowMm, E.EASY_FP_DEFAULTS.beamBars, E.EASY_FP_DEFAULTS.ligSpacingMm, E.EASY_FP_DEFAULTS.thickenWidthMm, E.EASY_FP_DEFAULTS.thickenBelowMm, E.EASY_FP_DEFAULTS.suspBarSpacingMm], [300, 300, 300, 150, 4, 300, 300, 150, 200], "the takeoff calculator's own starting figures");
+  { // those ARE the Estimates slab calculator's defaults, and its allowances — read off the page, never retyped from memory
+    const est = fs.readFileSync(new URL("../portal/estimates-app.html", import.meta.url), "utf8");
+    assert.match(est, /edgeBeamWidth:300, edgeBeamExtraDepth:300/); assert.match(est, /beamStripsWidth:300, beamStripsExtraDepth:150/); assert.match(est, /edgeBeamBars:4, edgeBeamDia:"N16"/); assert.match(est, /edgeBeamLigDia:"N10", edgeBeamLigSpacing:300/); assert.match(est, /edgeThickenWidth:300, edgeThickenExtraDepth:150/); assert.match(est, /meshType:"SL82", meshLayers:1/); assert.match(est, /botXSpacing:200/);
+    assert.match(est, /REO_WASTE_PCT=pick\(g\.reoWastePct,5\); BAR_LAP_PCT=pick\(g\.barLapPct,8\); MESH_LAP_PCT=pick\(g\.meshLapPct,5\)/);
+    assert.deepEqual([E.EASY_FP_DEFAULTS.reoWastePct, E.EASY_FP_DEFAULTS.barLapPct, E.EASY_FP_DEFAULTS.meshLapPct, E.EASY_FP_DEFAULTS.concreteWastePct, E.EASY_FP_MESH, E.EASY_FP_LIG], [5, 8, 5, 2.5, "SL82", "N10"]); }
+  assert.equal(E.fpAssumptions().thicknessMm, 175); assert.equal(E.fpAssumptions({ thicknessMm: "200", beamBars: "", ligSpacingMm: -5, meshLayers: "x", junk: 9 }).thicknessMm, 200); assert.equal(E.fpAssumptions({ beamBars: "" }).beamBars, 4); assert.equal(E.fpAssumptions({ ligSpacingMm: -5 }).ligSpacingMm, 300); assert.equal(E.fpAssumptions({ meshLayers: 0 }).meshLayers, 0); assert.equal(E.fpAssumptions({ junk: 9 }).junk, undefined);
+  assert.deepEqual(E.fpFieldsFor({ group: "ground", ticks: {} }).map((f) => f.key), ["thicknessMm", "meshLayers", "concreteWastePct", "reoWastePct", "barLapPct", "meshLapPct", "membraneLapPct"]);
+  assert.ok(E.fpFieldsFor({ group: "ground", ticks: { edge: true } }).some((f) => f.key === "edgeBeamBelowMm") && E.fpFieldsFor({ group: "ground", ticks: { edge: true } }).some((f) => f.key === "beamBars") && !E.fpFieldsFor({ group: "ground", ticks: { edge: true } }).some((f) => f.key === "intBeamSpacingM"));
+  assert.deepEqual(E.fpFieldsFor({ group: "suspended", ticks: { edge: true } }).map((f) => f.key), ["thicknessMm", "suspBarSpacingMm", "concreteWastePct", "reoWastePct", "barLapPct"]);
+  assert.ok(E.EASY_FP_FIELDS.every((f) => f.key in E.EASY_FP_DEFAULTS && f.from) && Object.keys(E.EASY_FP_DEFAULTS).every((key) => E.EASY_FP_FIELDS.some((f) => f.key === key)), "every assumption is listed with where it comes from");
+  assert.match(E.EASY_FP_FIELDS.find((f) => f.key === "intBeamSpacingM").from, /assumed/, "a figure nobody published is said to be assumed");
+  { // a plain 100 m² ground slab: a 10 × 10 m square, 175 mm
+    const b = E.fpBuildUp({ group: "ground", area: 100, ticks: {} });
+    assert.ok(near(b.side, 10) && near(b.perim, 40) && near(b.qty.slabM3, 17.5) && near(b.qty.concM3, 17.5 * 1.025) && b.qty.beamM3 === 0 && b.qty.excM3 === 0 && b.qty.barM === 0);
+    assert.ok(near(b.qty.meshM2, 100 * 1.05 * 1.05) && near(b.qty.edgeLm, 40) && b.qty.formM2 === 0 && near(b.qty.membraneM2, 110));
+    assert.match(b.lines.find((l) => l.key === "plan").how, /no length is asked, so the shape is assumed/); assert.match(b.lines.find((l) => l.key === "conc").how, /179 mm average/);
+    // with every part: edge beam round the perimeter, internal beams 2 each way at 4 m, the thickening
+    const all = E.fpBuildUp({ group: "ground", area: 100, ticks: { edge: true, internal: true, thicken: true } });
+    const edge = 40 * 0.3 * 0.3, int = 2 * 2 * 10 * 0.3 * 0.15, thk = 40 * 0.5 * 0.3 * 0.15;
+    assert.ok(near(all.qty.beamM3, edge + int + thk) && near(all.qty.excM3, edge + int + thk) && near(all.qty.concM3, (17.5 + edge + int + thk) * 1.025), "beam concrete = run × width × depth below the slab; the dig is the same volume");
+    assert.ok(near(all.qty.barM, 4 * (40 + 40) * 1.08 * 1.05), "4 N16 along 40 m of edge beam and 40 m of internal beam, with laps and waste");
+    assert.ok(near(all.qty.ligM, ((Math.ceil(40 / 0.3) + 1) * 2 * (0.3 + 0.175 + 0.3) + (Math.ceil(40 / 0.3) + 1) * 2 * (0.3 + 0.175 + 0.15)) * 1.05), "ligatures at 300 round the full section");
+    assert.ok(all.qty.edgeLm === 0 && near(all.qty.formM2, 40 * 0.475), "a 475 mm edge face is formed by area");
+    assert.equal(E.fpBuildUp({ group: "ground", area: 9, ticks: { internal: true } }).qty.beamRunM, 6, "a slab too small for the grid still has one internal beam each way when the box is ticked");
+    assert.ok(near(E.fpBuildUp({ group: "ground", area: 100, ticks: {} }, { thicknessMm: 200 }).qty.slabM3, 20) && near(E.fpBuildUp({ group: "ground", area: 100, ticks: { internal: true } }, { intBeamSpacingM: 2.5 }).qty.beamRunM, 2 * 3 * 10), "a typed assumption moves the build-up");
+    const sus = E.fpBuildUp({ group: "suspended", area: 100, ticks: { edge: true } });
+    assert.ok(near(sus.qty.barM, 100 * 20 * 1.08 * 1.05) && near(sus.qty.soffitM2, 100) && near(sus.qty.edgeLm, 40) && sus.qty.meshM2 === 0 && sus.qty.membraneM2 === 0 && sus.qty.beamM3 === 0, "suspended: N16 top and bottom each way at 200, the soffit, the edge — no ticks, no mesh, no membrane");
+    // the element sits on the catalog's own rows
+    const fe = E.fpElement({ group: "ground", area: 100, ticks: { edge: true, internal: true } });
+    assert.equal(fe.item.typeId, "raft_foundation"); assert.equal(E.fpElement({ group: "ground", area: 100, ticks: {} }).item.typeId, "slab_on_ground"); assert.equal(E.fpElement({ group: "suspended", area: 100 }).item.typeId, "suspended_slab");
+    for (const [cat, name, unit] of [["CONCRETE", "32 mpa", "m3"], ["PROCESSED BAR", "N16", "m"], ["PROCESSED BAR", "N10", "m"], ["SQUARE MESH", "SL82", "m2"], ["FORMWORK", "Edgeform >400mm deep", "m2"], ["OTHER ACCESSORIES", "Vapour barrier", "m2"], ["OTHER ALLOWANCES", "Excavation", "m3"]]) assert.ok(fe.item.qtys[rateKey(cat, name, unit)] > 0, `${cat} ${name}`);
+    assert.equal(fe.item.soilAuto, false, "no spoil is carted unless it is ticked"); assert.equal(fe.item.measureM2, 100);
+    const se = E.fpElement({ group: "suspended", area: 100 }).item; assert.ok(se.qtys[rateKey("FORMWORK", "Conventional", "m2")] === 100 && se.qtys[rateKey("FORMWORK", "Edgeform (suspended)", "m")] === 40);
+  }
+  { // priced through the real costing, the labour from the app's own crew plan — and it reads no past job
+    const f = E.easyFirstPrinciples({ group: "ground", area: 100, ticks: { edge: true } }, { rates, marginPct: 0.25 });
+    assert.ok(f.ok && near(f.cost, f.materials + f.labour, 0.02) && near(f.sell, f.cost / 0.75, 0.02) && near(f.sellPerM2, f.sell / 100) && f.labour > 0 && f.crew.length > 0 && f.crew.every((c) => c.qty > 0 && c.name && c.unit));
+    assert.ok(near(computeElementCost(f.item, rates, "both").total, f.cost, 0.011), "the figure IS the element's direct cost");
+    assert.equal(E.easyFirstPrinciples({ group: "ground", area: 0 }, { rates }).ok, false);
+    const same = E.easyFirstPrinciples({ group: "ground", area: 100, ticks: { edge: true } }, { rates, marginPct: 0.25, facts: [], priced: [] });
+    assert.ok(near(same.cost, f.cost) && near(same.sell, f.sell), "no past takeoff or quote changes it");
+    assert.ok(E.easyFirstPrinciples({ group: "ground", area: 100, ticks: { edge: true } }, { rates, marginPct: 0.25, fp: { thicknessMm: 250 } }).cost > f.cost, "a thicker slab costs more");
+    assert.ok(E.easyFirstPrinciples({ group: "ground", area: 100, ticks: { edge: true, internal: true } }, { rates, marginPct: 0.25 }).cost > f.cost && f.cost > E.easyFirstPrinciples({ group: "ground", area: 100, ticks: {} }, { rates, marginPct: 0.25 }).cost, "each ticked part adds cost");
+    // both figures come back together, and the second stands even when no past slab can be read
+    assert.ok(q.fp.ok && q.fpCard.map((c) => c.size).join() === "5,10,20,50" && q.fpCard.every((c) => c.ok) && near(q.fpCard[2].sellPerM2, q.fp.sellPerM2));
+    const none = E.easyQuote({ group: "ground", area: 20, ticks: {} }, { facts: [], priced: [], rates, marginPct: 0.25 }); assert.ok(!none.at.ok && none.fp.ok);
+    assert.ok(near(E.fpAgainstHistory(q.fp, q.at), q.fp.sellPerM2 / q.at.sellPerM2 - 1)); assert.equal(E.fpAgainstHistory(q.fp, { ok: false }), null); assert.equal(E.fpAgainstHistory(null, q.at), null);
+    const br = E.budgetRecord({ name: "x", group: "ground", area: 20, ticks: {} }, q.at, { id: "f1", now: "n", fp: q.fp, fpOverrides: { thicknessMm: "200" } });
+    assert.ok(near(br.firstPrinciples.sellPerM2, q.fp.sellPerM2) && br.fpOverrides.thicknessMm === "200"); assert.equal(E.budgetRecord({ name: "x", group: "ground", area: 20, ticks: {} }, q.at, { id: "f2", now: "n" }).firstPrinciples, null); assert.equal(E.budgetRecord({ name: "x", group: "ground", area: 20, ticks: {} }, q.at, { id: "f3", now: "n", fpOverrides: {} }).fpOverrides, null);
+  }
+  for (const id of ["easy-two", "easy-history", "easy-fp", "easy-fp-rate", "easy-fp-total", "easy-fp-diff", "easy-fp-cost", "easy-card-fp", "easy-panel-fp", "easy-fp-field", "easy-fp-line", "easy-fp-crew", "easy-fp-defaults", "easy-fp-alone"]) assert.ok(view.includes(`data-testid="${id}"`), id);
+  assert.match(view, /fold\("fp", "First principles"\)/); assert.match(view, /From past jobs · sell/); assert.match(view, /From first principles · sell/);
   // ---- save, print, turn into a full quote (Boma, 6 Dec 2026: "Saving or printing a budget, and turning one into a full quote")
   assert.equal(E.EASY_BUDGETS_KEY, "gradcon-easy-budgets");
   assert.equal(E.budgetTitle({ group: "ground", area: 20, ticks: { edge: true } }), E.budgetTitle(q.at));

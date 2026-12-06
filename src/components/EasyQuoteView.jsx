@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Calculator, ChevronDown, ChevronRight, RefreshCw, Loader2, Save, Printer, FilePlus2 } from "lucide-react";
 import { money, getDefaultMargin, getGstRate, uid } from "../lib/costing.js";
-import { EASY_GROUPS, EASY_TICKS, EASY_GRADE_RULES, easyQuote, recipeRows, budgetTitle, budgetRecord, saveBudgetPatch, dropBudgetPatch, easyProjectQuote } from "../lib/easyQuote.js";
+import { EASY_GROUPS, EASY_TICKS, EASY_GRADE_RULES, easyQuote, recipeRows, budgetTitle, budgetRecord, saveBudgetPatch, dropBudgetPatch, easyProjectQuote, EASY_FP_DEFAULTS, fpFieldsFor, fpAgainstHistory } from "../lib/easyQuote.js";
 import { loadEasyData } from "../lib/easyQuoteData.js";
 import { PctInput } from "./atoms.jsx";
 import { Pie, PIE_COLOURS } from "./MarginPie.jsx";
@@ -135,6 +135,7 @@ export default function EasyQuoteView({ projects = [], rates, budgets = [], setB
   const [margin, setMargin] = useState(undefined); // undefined = the Settings default
   const [gst, setGst] = useState(false);
   const [open, setOpen] = useState(null); // which fold-away panel is open
+  const [fpO, setFpO] = useState({});     // first-principles assumptions typed over the defaults ({} = all defaults)
   const [data, setData] = useState({ status: "loading", facts: [], priced: [], problems: [] });
   const [reload, setReload] = useState(0);
 
@@ -149,11 +150,19 @@ export default function EasyQuoteView({ projects = [], rates, budgets = [], setB
 
   const m = margin === undefined ? getDefaultMargin() : margin;
   const area = Number(areaText) > 0 ? Number(areaText) : 0;
-  const result = useMemo(() => (data.status === "ready" ? easyQuote({ group, area, ticks }, { facts: data.facts, priced: data.priced, rates, marginPct: m }) : null), [data, group, area, ticks, rates, m]);
+  const result = useMemo(() => (data.status === "ready" ? easyQuote({ group, area, ticks }, { facts: data.facts, priced: data.priced, rates, marginPct: m, fp: fpO }) : null), [data, group, area, ticks, rates, m, fpO]);
   const k = gst ? 1 + getGstRate() : 1;
   const gstWord = gst ? "inc GST" : "ex GST";
   const at = result && result.at;
   const card = (result && result.card) || [];
+  // the second figure — from first principles, no past job read (lib/easyQuote.js easyFirstPrinciples)
+  const fp = result && result.fp;
+  const fpCard = (result && result.fpCard) || [];
+  const fpDiff = fpAgainstHistory(fp, at);
+  const fpFields = fpFieldsFor({ group, ticks });
+  const fpTyped = Object.keys(fpO).filter((key) => fpO[key] !== "" && fpO[key] !== undefined && fpO[key] !== null).length;
+  const setFp = (key, v) => setFpO((o) => { const next = { ...o }; if (v === "" || v === null || v === undefined || Number(v) === EASY_FP_DEFAULTS[key]) delete next[key]; else next[key] = v; return next; });
+  const diffWords = (d) => (d === null ? "" : Math.abs(d) < 0.005 ? "level with past jobs" : `${Math.round(Math.abs(d) * 100)}% ${d > 0 ? "above" : "below"} past jobs`);
   const cardMax = Math.max(1, ...card.filter((c) => c.ok).map((c) => c.sellPerM2));
   const nearest = card.filter((c) => c.ok).slice().sort((a, b) => Math.abs(Math.log(a.size / Math.max(area, 0.01))) - Math.abs(Math.log(b.size / Math.max(area, 0.01))))[0];
   // ---- save, print, turn into a full quote ----
@@ -163,14 +172,14 @@ export default function EasyQuoteView({ projects = [], rates, budgets = [], setB
     if (!at || !at.ok || !setBudgets) return null;
     if (!name.trim()) { setNote({ kind: "warn", text: "Give it a name first — the project or address it is for." }); return null; }
     const id = !asNew && currentId ? currentId : uid();
-    const rec = budgetRecord({ name, group, area, ticks }, at, { id, by: me, now: new Date().toISOString(), marginPct: margin === undefined ? null : margin, quoteProjectId: !asNew && current ? current.quoteProjectId || null : null });
+    const rec = budgetRecord({ name, group, area, ticks }, at, { fp, fpOverrides: fpO, id, by: me, now: new Date().toISOString(), marginPct: margin === undefined ? null : margin, quoteProjectId: !asNew && current ? current.quoteProjectId || null : null });
     setBudgets((list) => saveBudgetPatch(list, rec));
     setCurrentId(id);
     setNote({ kind: "ok", text: !asNew && currentId ? `Saved — "${rec.name}" updated.` : `Saved as "${rec.name}".` });
     return rec;
   };
   const openBudget = (b) => {
-    setName(b.name || ""); setGroup(b.group === "suspended" ? "suspended" : "ground"); setAreaText(String(b.area || "")); setTicks(b.ticks || {});
+    setName(b.name || ""); setGroup(b.group === "suspended" ? "suspended" : "ground"); setAreaText(String(b.area || "")); setTicks(b.ticks || {}); setFpO(b.fpOverrides || {});
     setMargin(b.marginPct === null || b.marginPct === undefined ? undefined : b.marginPct); setCurrentId(b.id); setConfirmQuote(false);
     setNote({ kind: "ok", text: `Opened "${b.name}" — worked out again at today's rates${b.figures ? `; it was saved at ${money(b.figures.sellPerM2)} /m² on ${dayWords(b.savedAt)}` : ""}.` });
     setOpen(null);
@@ -258,6 +267,13 @@ export default function EasyQuoteView({ projects = [], rates, budgets = [], setB
       {data.status !== "loading" && data.problems && data.problems.length > 0 && <div className="rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-[12px] px-3 py-2" data-testid="easy-problems">{data.problems.join(" ")}</div>}
 
       {at && !at.ok && <div className="rounded-xl border border-neutral-200 bg-white px-4 py-8 text-center text-neutral-600" data-testid="easy-empty">{at.why}</div>}
+      {at && !at.ok && fp && fp.ok && (
+        <div className="rounded-xl border border-neutral-200 bg-white px-4 py-4" data-testid="easy-fp-alone">
+          <div className="text-[10px] font-semibold uppercase tracking-widest text-neutral-500">From first principles · sell ({gstWord})</div>
+          <div className="mt-1 font-mono tabular-nums text-4xl font-bold text-neutral-900 leading-none">{money(fp.sellPerM2 * k)}<span className="text-lg text-neutral-500 font-semibold"> /m²</span></div>
+          <div className="mt-1.5 text-[13px] text-neutral-600">total <b className="font-mono tabular-nums text-neutral-900">{money(fp.sell * k)}</b> · {fp.build.assumptions.thicknessMm} mm slab, {(Math.round(fp.concM3 * 10) / 10).toLocaleString("en-AU")} m³ of N32 concrete · the only figure there is until a similar slab has been taken off</div>
+        </div>
+      )}
 
       {at && at.ok && (
         <>
@@ -269,17 +285,27 @@ export default function EasyQuoteView({ projects = [], rates, budgets = [], setB
                 <GradeChip grade={at.grade} testId="easy-grade" />
               </div>
               <div className="px-4 py-4">
-                <div className="flex items-end justify-between gap-4 flex-wrap">
-                  <div>
-                    <div className="text-[10px] font-semibold uppercase tracking-widest text-neutral-500">Sell rate ({gstWord})</div>
-                    <div className="font-mono tabular-nums text-5xl font-bold text-orange-600 leading-none" data-testid="easy-rate">{money(at.sellPerM2 * k)}<span className="text-xl text-neutral-500 font-semibold"> /m²</span></div>
+                {/* two figures, side by side: what past jobs say, and the same slab built up from first principles */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3" data-testid="easy-two">
+                  <div className="rounded-lg border-2 border-neutral-900 px-3 py-2.5" data-testid="easy-history">
+                    <div className="text-[10px] font-semibold uppercase tracking-widest text-neutral-500">From past jobs · sell ({gstWord})</div>
+                    <div className="mt-1 font-mono tabular-nums text-4xl font-bold text-orange-600 leading-none" data-testid="easy-rate">{money(at.sellPerM2 * k)}<span className="text-lg text-neutral-500 font-semibold"> /m²</span></div>
+                    <div className="mt-1.5 text-[13px] text-neutral-600">total <b className="font-mono tabular-nums text-neutral-900" data-testid="easy-total">{money(at.sell * k)}</b></div>
                     <div className="mt-1 text-[12px] text-neutral-500" data-testid="easy-range">likely between <b className="text-neutral-700">{money(at.lowSellPerM2 * k)}</b> and <b className="text-neutral-700">{money(at.highSellPerM2 * k)}</b> /m²</div>
                     <div className="mt-0.5 text-[12px] text-neutral-500" data-testid="easy-concrete" title="The area is m² of slab. This is the concrete that area allows for, beams and thickenings included — not a figure you type.">allows for <b className="text-neutral-700">{(Math.round(at.recipe.per.concM3 * at.area * 10) / 10).toLocaleString("en-AU")} m³</b> of N{at.recipe.grade} concrete · {Math.round(at.recipe.per.concM3 * 1000)} mm average over {at.area.toLocaleString("en-AU")} m²</div>
+                    <div className="mt-0.5 text-[12px] text-neutral-500" data-testid="easy-cost">direct cost {money(at.cost * k)} · {money(at.costPerM2 * k)} /m²</div>
                   </div>
-                  <div className="text-right">
-                    <div className="text-[10px] font-semibold uppercase tracking-widest text-neutral-500">Total sell ({gstWord})</div>
-                    <div className="font-mono tabular-nums text-2xl font-bold text-neutral-900" data-testid="easy-total">{money(at.sell * k)}</div>
-                    <div className="text-[12px] text-neutral-500" data-testid="easy-cost">direct cost {money(at.cost * k)} · {money(at.costPerM2 * k)} /m²</div>
+                  <div className="rounded-lg border border-neutral-300 px-3 py-2.5" data-testid="easy-fp" title="Built up from the slab's area and a stated set of assumptions, priced at today's rates with the app's own crew plan — no past job is read. Open First principles below for the workings.">
+                    <div className="text-[10px] font-semibold uppercase tracking-widest text-neutral-500">From first principles · sell ({gstWord})</div>
+                    {fp && fp.ok ? (
+                      <>
+                        <div className="mt-1 font-mono tabular-nums text-4xl font-bold text-neutral-900 leading-none" data-testid="easy-fp-rate">{money(fp.sellPerM2 * k)}<span className="text-lg text-neutral-500 font-semibold"> /m²</span></div>
+                        <div className="mt-1.5 text-[13px] text-neutral-600">total <b className="font-mono tabular-nums text-neutral-900" data-testid="easy-fp-total">{money(fp.sell * k)}</b></div>
+                        <div className="mt-1 text-[12px] font-semibold text-neutral-700" data-testid="easy-fp-diff" data-diff={fpDiff === null ? "" : Math.round(fpDiff * 1000) / 1000}>{diffWords(fpDiff)}</div>
+                        <div className="mt-0.5 text-[12px] text-neutral-500" data-testid="easy-fp-concrete">builds up <b className="text-neutral-700">{(Math.round(fp.concM3 * 10) / 10).toLocaleString("en-AU")} m³</b> of N32 concrete · {fp.build.assumptions.thicknessMm} mm slab{fpTyped ? ` · ${fpTyped} assumption${fpTyped === 1 ? "" : "s"} changed` : ""}</div>
+                        <div className="mt-0.5 text-[12px] text-neutral-500" data-testid="easy-fp-cost">direct cost {money(fp.cost * k)} · {money(fp.costPerM2 * k)} /m²</div>
+                      </>
+                    ) : <div className="mt-2 text-[12px] text-neutral-500">{(fp && fp.why) || "Not worked out."}</div>}
                   </div>
                 </div>
                 <div className="mt-3 text-[12px] text-neutral-600 leading-snug" data-testid="easy-reason">{at.reason}</div>
@@ -302,7 +328,7 @@ export default function EasyQuoteView({ projects = [], rates, budgets = [], setB
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="text-[10px] uppercase tracking-widest text-neutral-500">
-                      <th className="text-left font-semibold pb-1">Size</th><th className="text-left font-semibold pb-1 pl-3">Rate per m²</th><th className="text-right font-semibold pb-1">Total</th><th className="text-right font-semibold pb-1 pl-3">Confidence</th>
+                      <th className="text-left font-semibold pb-1">Size</th><th className="text-left font-semibold pb-1 pl-3">Past jobs, per m²</th><th className="text-right font-semibold pb-1 pl-3">First principles</th><th className="text-right font-semibold pb-1 pl-3">Total</th><th className="text-right font-semibold pb-1 pl-3">Confidence</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -317,7 +343,8 @@ export default function EasyQuoteView({ projects = [], rates, budgets = [], setB
                             </div>
                           ) : <span className="text-neutral-400 text-[12px]">no past slab to base it on</span>}
                         </td>
-                        <td className="py-2 text-right font-mono tabular-nums text-neutral-900 whitespace-nowrap" data-testid="easy-card-total">{c.ok ? money(c.sell * k) : "—"}</td>
+                        <td className="py-2 pl-3 text-right font-mono tabular-nums text-neutral-700 whitespace-nowrap" data-testid="easy-card-fp">{(() => { const f = fpCard.find((x) => x.size === c.size); return f && f.ok ? money(f.sellPerM2 * k) : "—"; })()}</td>
+                        <td className="py-2 pl-3 text-right font-mono tabular-nums text-neutral-900 whitespace-nowrap" data-testid="easy-card-total">{c.ok ? money(c.sell * k) : "—"}</td>
                         <td className="py-2 pl-3 text-right whitespace-nowrap">{c.ok ? <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-neutral-700" data-testid="easy-card-grade" data-grade={c.grade} title={c.reason}><span className="inline-block w-2.5 h-2.5 rounded-full" style={{ background: GRADE_DOT[c.grade] }} />{c.grade}</span> : null}</td>
                       </tr>
                     ))}
@@ -359,6 +386,7 @@ export default function EasyQuoteView({ projects = [], rates, budgets = [], setB
             {fold("recipe", "What's in a m²")}
             {fold("slabs", `Similar past slabs (${at.matches.length})`)}
             {fold("grade", "How the confidence is graded")}
+            {fold("fp", "First principles")}
             {fold("excluded", "Not included")}
           </div>
           {open === "saved" && (
@@ -424,6 +452,41 @@ export default function EasyQuoteView({ projects = [], rates, budgets = [], setB
               <p><b>Medium</b> — {EASY_GRADE_RULES.medium.slabs} or more similar slabs, {EASY_GRADE_RULES.medium.priced} or more priced, and within {Math.round(EASY_GRADE_RULES.medium.within * 100)}%.</p>
               <p><b>Low</b> — anything less: few slabs like it, or the figure and the past prices disagree.</p>
               <p className="text-neutral-500">{at.history && at.history.n ? `Past priced slabs of this size: ${at.history.n}, from ${money(at.history.low)} to ${money(at.history.high)} per m² direct (typically ${money(at.history.median)}). Past prices mix slabs with and without beams — the quotes do not record which.` : "No priced slab of this size yet."}</p>
+            </div>
+          )}
+          {open === "fp" && fp && fp.ok && (
+            <div className="rounded-xl border border-neutral-200 bg-white px-4 py-3 text-[13px] text-neutral-700" data-testid="easy-panel-fp">
+              <p className="text-neutral-600">The same slab built up from its area and the assumptions below, priced at today's rates — <b>no past job is read</b>. Labour and plant are the app's own crew plan, which books whole crew and machine days, so a small slab comes out dearer this way than past jobs show.</p>
+              <div className="mt-3 grid grid-cols-1 lg:grid-cols-2 gap-x-8 gap-y-4">
+                <div>
+                  <div className="text-[10px] font-semibold uppercase tracking-widest text-neutral-500 mb-1">Assumptions — change any of them</div>
+                  <table className="w-full"><tbody>
+                    {fpFields.map((f) => (
+                      <tr key={f.key} className="border-t border-neutral-100" data-testid="easy-fp-field" data-key={f.key} data-changed={fpO[f.key] !== undefined ? "1" : "0"}>
+                        <td className="py-1 pr-2">{f.label}<span className="block text-[11px] text-neutral-400">{f.from}</span></td>
+                        <td className="py-1 text-right whitespace-nowrap">
+                          <input type="number" min="0" step="any" value={fpO[f.key] !== undefined ? fpO[f.key] : ""} placeholder={String(EASY_FP_DEFAULTS[f.key])} onChange={(e) => setFp(f.key, e.target.value)} aria-label={f.label} data-testid={`easy-fp-input-${f.key}`}
+                            className={`w-20 rounded border px-2 py-0.5 text-right font-mono tabular-nums ${fpO[f.key] !== undefined ? "border-orange-500 text-neutral-900 font-bold" : "border-neutral-300 text-neutral-700"}`} />
+                          <span className="ml-1 text-[11px] text-neutral-500 inline-block w-7 text-left">{f.unit}</span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody></table>
+                  {fpTyped > 0 && <button type="button" onClick={() => setFpO({})} className="mt-2 text-[12px] text-neutral-500 underline hover:text-neutral-800" data-testid="easy-fp-defaults">back to the defaults</button>}
+                </div>
+                <div>
+                  <div className="text-[10px] font-semibold uppercase tracking-widest text-neutral-500 mb-1">Workings</div>
+                  <table className="w-full"><tbody>
+                    {fp.build.lines.map((l) => (
+                      <tr key={l.key} className="border-t border-neutral-100 align-top" data-testid="easy-fp-line" data-key={l.key}><td className="py-1 pr-2">{l.label}<span className="block text-[11px] text-neutral-400">{l.how}</span></td><td className="py-1 text-right font-mono tabular-nums whitespace-nowrap">{l.value}</td></tr>
+                    ))}
+                    <tr className="border-t border-neutral-100 align-top" data-testid="easy-fp-crew"><td className="py-1 pr-2">Labour & plant<span className="block text-[11px] text-neutral-400">the crew plan: {fp.crew.length ? fp.crew.map((c) => `${c.qty} ${c.unit} ${c.name.toLowerCase()}`).join(", ") : "nothing booked"}</span></td><td className="py-1 text-right font-mono tabular-nums whitespace-nowrap">{money(fp.labour * k)}</td></tr>
+                    <tr className="border-t border-neutral-100"><td className="py-1 pr-2">Materials & supplies</td><td className="py-1 text-right font-mono tabular-nums">{money(fp.materials * k)}</td></tr>
+                    <tr className="border-t border-neutral-300 font-semibold"><td className="py-1 pr-2">Direct cost</td><td className="py-1 text-right font-mono tabular-nums">{money(fp.cost * k)}</td></tr>
+                    <tr className="border-t border-neutral-100 font-semibold"><td className="py-1 pr-2">Sell at {pct1(fp.margin)} margin</td><td className="py-1 text-right font-mono tabular-nums">{money(fp.sell * k)}</td></tr>
+                  </tbody></table>
+                </div>
+              </div>
             </div>
           )}
           {open === "excluded" && (

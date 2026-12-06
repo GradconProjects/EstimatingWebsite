@@ -4013,15 +4013,65 @@ Rules:
     prop). `pricedSlabs` skips an `easy` element, so a quote made from a
     budget is never read back as priced history. A named budget is saved with
     the `quoteProjectId` it became ("quote made" in the list).
-13. **Not built (stage two / later)**: the standalone app; footings, piers,
-    walls; base course; site conditions.
+13. **Two figures, side by side: from past jobs, and from FIRST PRINCIPLES**
+    (same day: "i want two values, the one referenced from the tenders and
+    estimates we have worked on and then secondly, another system that
+    calculates from first principles in the background"; "use a default slab
+    thickness of 175mm"). `easyQuote` answers `{at, card, fp, fpCard}`:
+    `easyFirstPrinciples(input, {rates, marginPct, fp})` reads NO past job — it
+    stands even when no similar slab has been taken off (`easy-fp-alone`).
+    `fpBuildUp(input, overrides)` builds the slab from its AREA and a stated
+    set of assumptions: the plan is a SQUARE of the typed area (side √A,
+    perimeter 4√A — no length is asked, and the workings say the shape is
+    assumed); slab concrete = area × thickness; an edge beam runs the
+    perimeter and internal beams run both ways at the spacing (at least one
+    each way when the box is ticked), each run × width × depth BELOW the slab,
+    with N16 bars along it and N10 ligatures round the full section; the edge
+    thickening is triangular; SL82 mesh over the area; the edge form by the
+    metre, or by area once the face (slab + edge beam) is 400 mm or deeper;
+    the vapour barrier with laps; the beam trenches as the Excavation quantity
+    (it drives the dig days — spoil is not carted, as on any new element). A
+    suspended slab is N16 top and bottom each way, the soffit ("Conventional")
+    and the edge. `fpElement` lays it on the catalog's rows as a real element
+    and `priceElement(item, rates, margin, null)` prices it — **the labour &
+    plant is the app's own crew plan** (`liveHandover`), never a past job;
+    `fp.crew` lists what it booked. **No default is a remembered figure**
+    (`EASY_FP_DEFAULTS`, each listed in `EASY_FP_FIELDS` with where it is
+    from): 175 mm is Boma's; N32 / N16 are rule 10; SL82 × 1 layer, edge beam
+    300 × 300 below, internal beam 300 × 150 below, 4 bars a beam, N10
+    ligatures at 300, thickening 300 × 150 and bars at 200 are the Estimates
+    slab calculator's own defaults (`slabDefaults` — `verify.mjs` reads them
+    off the page and fails on drift); waste 2.5% concrete / 5% steel, laps 8%
+    bar / 5% mesh are the Estimates allowances; **the internal beam spacing,
+    4 m, is an ASSUMPTION and its row says so** ("assumed — change to the
+    engineer's grid"). Every one is a box in the **First principles** fold
+    (`easy-fold-fp` → `easy-panel-fp`: `easy-fp-field[data-key]` with
+    `easy-fp-input-<key>`, only the fields the slab kind and ticks use —
+    `fpFieldsFor`; "back to the defaults" `easy-fp-defaults`; the workings
+    line by line `easy-fp-line`, the crew plan `easy-fp-crew`, materials,
+    direct cost, sell); `fpAssumptions(overrides)` lays a typed number ≥ 0
+    over the default. On the card the two sit side by side (`easy-two`):
+    **From past jobs** (`easy-history`: `easy-rate`, `easy-total`, the range,
+    the concrete line, the direct cost — the figure the grade, the pies, Save,
+    Print and the full quote all use) and **From first principles** (`easy-fp`:
+    `easy-fp-rate`, `easy-fp-total`, `easy-fp-diff` "N% above / below past
+    jobs" — `fpAgainstHistory`, `easy-fp-concrete`, `easy-fp-cost`); the rate
+    card carries the first-principles rate at each size (`easy-card-fp`). A
+    saved budget keeps `firstPrinciples` (the figure as it stood) and
+    `fpOverrides` (Open puts the typed assumptions back). **Known and said on
+    the screen**: the crew plan books whole crew and machine days, so on a
+    small slab the first-principles figure sits well above past jobs (the
+    panel's first sentence); it is a cross-check, not the budget.
+14. **Not built (stage two / later)**: the standalone app; footings, piers,
+    walls; base course; site conditions; a productivity-based labour build-up
+    for small slabs (needs Grady's own rates — none is in the app).
 `verify.mjs` covers the facts, the dedupe, the matching and its relaxations,
 the recipe, the element's catalog rows, both labour paths, the priced slabs,
 the fitted trend, the grade's thresholds and wording, the rate card and the
 wiring; `test-easy-quote.mjs` proves the tile, the nav button and the tab, the
 figures against the library, the pies, the rate card beside it, each tick, a
 6 m² slab, the margin, GST, the four fold-away panels, the suspended kind and
-the three confidence levels, the concrete line, N16 bar, save / save changes / save as new / open / delete, the client-safe print, the quote made and opened at the budget's cost and sell, and that nothing was written before a button was pressed (57 checks). The method was also run read-only over
+the three confidence levels, the concrete line, N16 bar, save / save changes / save as new / open / delete, the client-safe print, the quote made and opened at the budget's cost and sell, the first-principles figure beside it (its rate, total and difference, the rate-card column, the assumptions and workings, 250 mm typed and put back, the edge beam ticked), and that nothing was written before a button was pressed (69 checks). The method was also run read-only over
 the live takeoffs and quotes that day (101 past slabs, 57 priced): with edge
 and internal beams ticked (what most past slabs had) the figure sat within
 about ±20% of what similar-size slabs had been priced at from 50 m² up, and

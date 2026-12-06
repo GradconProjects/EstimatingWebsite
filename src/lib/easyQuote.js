@@ -20,7 +20,7 @@
  *
  * Kept self-contained on purpose: stage two is a standalone app for Grady built on this same module.
  */
-import { ELEMENT_TYPES, FULL_CATALOG, CREW_TASKS_VER } from "../data/catalog.js";
+import { ELEMENT_TYPES, FULL_CATALOG, CREW_TASKS_VER, RESOURCE_COLS } from "../data/catalog.js";
 import { newElementItem, rateKey, computeElementCost, computeElementSell, elementScope } from "./costing.js";
 import { liveHandover, HANDOVER_LIVE_OFF } from "./handover.js";
 import { effectiveRates } from "./rateFreeze.js";
@@ -340,6 +340,9 @@ export function easyQuote(input, ctx) {
   return {
     at: easyQuoteAt(input, ctx),
     card: EASY_CARD_SIZES.map((size) => ({ size, ...easyQuoteAt({ ...input, area: size }, ctx) })),
+    // the second figure, from first principles — it needs no past job (see easyFirstPrinciples)
+    fp: easyFirstPrinciples(input, ctx),
+    fpCard: EASY_CARD_SIZES.map((size) => ({ size, ...easyFirstPrinciples({ ...input, area: size }, ctx) })),
   };
 }
 
@@ -377,12 +380,15 @@ export function budgetTitle({ group, area, ticks }) {
  * One saved budget: the question as asked, and the answer AS IT STOOD that day (the figures are a snapshot — opening
  * the budget asks the question again at today's rates, and the saved figure stays beside it).
  */
-export function budgetRecord({ name, group, area, ticks }, at, { id, by = null, now, marginPct = null, quoteProjectId = null } = {}) {
+export function budgetRecord({ name, group, area, ticks }, at, { id, by = null, now, marginPct = null, quoteProjectId = null, fp = null, fpOverrides = null } = {}) {
   return {
     id, name: String(name || "").trim(), group: group === "suspended" ? "suspended" : "ground", area: n(area),
     ticks: group === "suspended" ? {} : Object.fromEntries(EASY_TICKS.map((t) => [t.key, !!(ticks && ticks[t.key])])),
     marginPct: marginPct === null || marginPct === undefined ? null : Number(marginPct), savedAt: now, savedBy: by, quoteProjectId,
     figures: at && at.ok ? { sellPerM2: at.sellPerM2, sell: at.sell, cost: at.cost, costPerM2: at.costPerM2, low: at.lowSellPerM2, high: at.highSellPerM2, margin: at.margin, grade: at.grade, reason: at.reason } : null,
+    // the second figure as it stood, and the assumptions that were typed over the defaults (so Open puts them back)
+    firstPrinciples: fp && fp.ok ? { sellPerM2: fp.sellPerM2, sell: fp.sell, cost: fp.cost } : null,
+    fpOverrides: fpOverrides && Object.keys(fpOverrides).length ? { ...fpOverrides } : null,
   };
 }
 
@@ -432,4 +438,174 @@ export function easyProjectQuote(at, { name = "", status, by = null, today, now,
     easyBudget: { id: budgetId, at: now, by, group: at.group, area: at.area, ticks: at.ticks, sellPerM2: at.sellPerM2, sell: at.sell, cost: at.cost, grade: at.grade },
     importFlags: flags,
   };
+}
+
+/* =====================================================================================================================
+ * FIRST PRINCIPLES — the second figure (Boma, 6 Dec 2026: "i want two values, the one referenced from the tenders and
+ * estimates we have worked on and then secondly, another system that calculates from first principles in the
+ * background"; "use a default slab thickness of 175mm").
+ *
+ * It reads NO past job. The slab is built up from its area and a stated set of assumptions, laid on the catalog's rows
+ * and priced by the same costing, with the labour & plant planned by the app's own crew production rates (the live
+ * handover bands). Nothing here is a remembered figure — each default is one of:
+ *   - Boma's instruction (175 mm slab; N32 concrete and N16 bar — EASY_GRADE / EASY_BAR);
+ *   - the Estimates slab calculator's own starting figures (slabDefaults in portal/estimates-app.html: SL82 mesh one
+ *     layer, edge beam 300 wide × 300 below the slab, internal beam 300 × 150 below, 4 bars per beam, N10 ligatures at
+ *     300, edge thickening 300 × 150 triangular, bars at 200 on a suspended slab);
+ *   - the Estimates allowances (concrete waste 2.5% on slabs, steel waste 5%, bar lap 8%, mesh lap 5%), membrane laps
+ *     10% (the calculators' lap);
+ *   - or an ASSUMPTION that says so: the plan is taken as a SQUARE of the typed area (no length is asked), and the
+ *     internal beams run both ways at `intBeamSpacingM` (4 m — no published figure was read for it; it is the box to
+ *     change to the engineer's grid).
+ * Every one is editable on the screen (`fpAssumptions` lays the typed values over these).
+ * =================================================================================================================== */
+export const EASY_FP_DEFAULTS = {
+  thicknessMm: 175,
+  meshLayers: 1,
+  edgeBeamWidthMm: 300, edgeBeamBelowMm: 300,
+  intBeamWidthMm: 300, intBeamBelowMm: 150, intBeamSpacingM: 4,
+  beamBars: 4, ligSpacingMm: 300,
+  thickenWidthMm: 300, thickenBelowMm: 150,
+  suspBarSpacingMm: 200,
+  concreteWastePct: 2.5, reoWastePct: 5, barLapPct: 8, meshLapPct: 5, membraneLapPct: 10,
+};
+export const EASY_FP_MESH = "SL82";
+export const EASY_FP_LIG = "N10";
+
+/** The assumptions as the screen lists them: which slab kind and tick each belongs to, and where the default is from. */
+export const EASY_FP_FIELDS = [
+  { key: "thicknessMm", label: "Slab thickness", unit: "mm", on: "both", from: "set by Boma, 6 Dec 2026" },
+  { key: "meshLayers", label: "Mesh layers (SL82)", unit: "no.", on: "ground", from: "takeoff calculator default" },
+  { key: "edgeBeamWidthMm", label: "Edge beam width", unit: "mm", on: "ground", tick: "edge", from: "takeoff calculator default" },
+  { key: "edgeBeamBelowMm", label: "Edge beam depth below the slab", unit: "mm", on: "ground", tick: "edge", from: "takeoff calculator default" },
+  { key: "intBeamWidthMm", label: "Internal beam width", unit: "mm", on: "ground", tick: "internal", from: "takeoff calculator default" },
+  { key: "intBeamBelowMm", label: "Internal beam depth below the slab", unit: "mm", on: "ground", tick: "internal", from: "takeoff calculator default" },
+  { key: "intBeamSpacingM", label: "Internal beam spacing, each way", unit: "m", on: "ground", tick: "internal", from: "assumed — change to the engineer's grid" },
+  { key: "beamBars", label: "N16 bars along each beam", unit: "no.", on: "ground", tick: "beam", from: "takeoff calculator default" },
+  { key: "ligSpacingMm", label: "N10 ligature spacing", unit: "mm", on: "ground", tick: "beam", from: "takeoff calculator default" },
+  { key: "thickenWidthMm", label: "Edge thickening width", unit: "mm", on: "ground", tick: "thicken", from: "takeoff calculator default" },
+  { key: "thickenBelowMm", label: "Edge thickening depth below the slab", unit: "mm", on: "ground", tick: "thicken", from: "takeoff calculator default" },
+  { key: "suspBarSpacingMm", label: "N16 bar spacing, top and bottom, each way", unit: "mm", on: "suspended", from: "takeoff calculator default" },
+  { key: "concreteWastePct", label: "Concrete waste", unit: "%", on: "both", from: "Estimates allowance for slabs" },
+  { key: "reoWastePct", label: "Steel waste", unit: "%", on: "both", from: "Estimates allowance" },
+  { key: "barLapPct", label: "Bar laps", unit: "%", on: "both", from: "Estimates allowance" },
+  { key: "meshLapPct", label: "Mesh laps", unit: "%", on: "ground", from: "Estimates allowance" },
+  { key: "membraneLapPct", label: "Vapour barrier laps", unit: "%", on: "ground", from: "takeoff calculator default" },
+];
+
+/** The defaults with the typed values laid over them: a typed value counts only when it is a number of 0 or more. */
+export function fpAssumptions(overrides) {
+  const out = { ...EASY_FP_DEFAULTS };
+  Object.keys(EASY_FP_DEFAULTS).forEach((k) => {
+    const v = overrides ? overrides[k] : undefined;
+    if (v === "" || v === null || v === undefined) return;
+    const x = Number(v);
+    if (Number.isFinite(x) && x >= 0) out[k] = x;
+  });
+  return out;
+}
+
+/** The fields that apply to this question (slab kind and ticks) — what the screen offers to change. */
+export function fpFieldsFor({ group, ticks } = {}) {
+  const t = group === "suspended" ? {} : ticks || {};
+  return EASY_FP_FIELDS.filter((f) => (f.on === "both" || f.on === (group === "suspended" ? "suspended" : "ground"))
+    && (!f.tick || (f.tick === "beam" ? !!(t.edge || t.internal) : !!t[f.tick])));
+}
+
+/**
+ * The build-up itself: quantities from the area and the assumptions, with the arithmetic of each in words.
+ * The plan is a square of the typed area (side √A, perimeter 4√A).
+ */
+export function fpBuildUp(input, overrides) {
+  const group = input && input.group === "suspended" ? "suspended" : "ground";
+  const ticks = group === "ground" ? (input && input.ticks) || {} : {};
+  const A = n(input && input.area), a = fpAssumptions(overrides);
+  const side = Math.sqrt(Math.max(A, 0)), perim = 4 * side;
+  const t = a.thicknessMm / 1000, lines = [];
+  const waste = 1 + a.reoWastePct / 100, lap = 1 + a.barLapPct / 100;
+  const q = { slabM3: A * t, beamM3: 0, concM3: 0, meshM2: 0, barM: 0, ligM: 0, edgeLm: 0, formM2: 0, soffitM2: 0, membraneM2: 0, excM3: 0, beamRunM: 0 };
+  const f1 = (x) => round(x, 1), f2 = (x) => round(x, 2);
+  lines.push({ key: "plan", label: "Plan", value: `${f1(side)} × ${f1(side)} m`, how: `a square of ${f1(A)} m² — perimeter ${f1(perim)} m (no length is asked, so the shape is assumed)` });
+  lines.push({ key: "slab", label: "Slab concrete", value: `${f2(q.slabM3)} m³`, how: `${f1(A)} m² × ${a.thicknessMm} mm` });
+  const beam = (key, label, run, wMm, dMm, how) => {
+    const w = wMm / 1000, d = dMm / 1000, vol = run * w * d;
+    q.beamM3 += vol; q.excM3 += vol; q.beamRunM += run;
+    lines.push({ key, label: `${label} concrete`, value: `${f2(vol)} m³`, how: `${how} × ${wMm} × ${dMm} mm below the slab` });
+    const bars = a.beamBars * run * lap * waste;
+    const ligs = a.ligSpacingMm > 0 ? (Math.ceil(run / (a.ligSpacingMm / 1000)) + 1) : 0, ligEach = 2 * (w + t + d);
+    q.barM += bars; q.ligM += ligs * ligEach * waste;
+    if (a.beamBars > 0) lines.push({ key: `${key}-bars`, label: `${label} bars`, value: `${f1(bars)} m of ${EASY_BAR}`, how: `${a.beamBars} bars × ${f1(run)} m, + ${a.barLapPct}% laps and ${a.reoWastePct}% waste` });
+    if (ligs > 0) lines.push({ key: `${key}-ligs`, label: `${label} ligatures`, value: `${f1(ligs * ligEach * waste)} m of ${EASY_FP_LIG}`, how: `${ligs} at ${a.ligSpacingMm} mm × ${f2(ligEach)} m each (round the full section), + ${a.reoWastePct}% waste` });
+  };
+  if (group === "ground") {
+    if (ticks.edge) beam("edge", "Edge beam", perim, a.edgeBeamWidthMm, a.edgeBeamBelowMm, `${f1(perim)} m of perimeter`);
+    if (ticks.internal) {
+      const each = Math.max(1, Math.ceil(side / Math.max(a.intBeamSpacingM, 0.1)) - 1), run = 2 * each * side;
+      beam("internal", "Internal beam", run, a.intBeamWidthMm, a.intBeamBelowMm, `${each} each way at ${a.intBeamSpacingM} m × ${f1(side)} m = ${f1(run)} m`);
+    }
+    if (ticks.thicken) {
+      const vol = perim * 0.5 * (a.thickenWidthMm / 1000) * (a.thickenBelowMm / 1000);
+      q.beamM3 += vol; q.excM3 += vol;
+      lines.push({ key: "thicken", label: "Edge thickening concrete", value: `${f2(vol)} m³`, how: `${f1(perim)} m × ½ × ${a.thickenWidthMm} × ${a.thickenBelowMm} mm (triangular)` });
+    }
+    q.meshM2 = A * a.meshLayers * (1 + a.meshLapPct / 100) * waste;
+    if (q.meshM2 > 0) lines.push({ key: "mesh", label: `Mesh (${EASY_FP_MESH})`, value: `${f1(q.meshM2)} m²`, how: `${f1(A)} m² × ${a.meshLayers} layer${a.meshLayers === 1 ? "" : "s"}, + ${a.meshLapPct}% laps and ${a.reoWastePct}% waste — bought in whole sheets` });
+    const faceMm = a.thicknessMm + (ticks.edge ? a.edgeBeamBelowMm : 0);
+    if (faceMm >= 400) { q.formM2 = perim * faceMm / 1000; lines.push({ key: "form", label: "Edge formwork", value: `${f1(q.formM2)} m²`, how: `${f1(perim)} m × ${faceMm} mm face (400 mm or deeper is measured by area)` }); }
+    else { q.edgeLm = perim; lines.push({ key: "form", label: "Edge formwork", value: `${f1(q.edgeLm)} m`, how: `the perimeter, ${faceMm} mm face` }); }
+    q.membraneM2 = A * (1 + a.membraneLapPct / 100);
+    lines.push({ key: "membrane", label: "Vapour barrier", value: `${f1(q.membraneM2)} m²`, how: `${f1(A)} m² + ${a.membraneLapPct}% laps` });
+    if (q.excM3 > 0) lines.push({ key: "dig", label: "Beam trenches dug", value: `${f2(q.excM3)} m³`, how: "the beams and thickening below the slab — it drives the excavator and crew days; spoil removal is not included" });
+  } else {
+    const perM2 = a.suspBarSpacingMm > 0 ? (1000 / a.suspBarSpacingMm) * 2 * 2 : 0;
+    q.barM = A * perM2 * lap * waste;
+    if (q.barM > 0) lines.push({ key: "bars", label: "Slab bars", value: `${f1(q.barM)} m of ${EASY_BAR}`, how: `${f1(A)} m² × ${f1(perM2)} m/m² (top and bottom, each way at ${a.suspBarSpacingMm} mm), + ${a.barLapPct}% laps and ${a.reoWastePct}% waste` });
+    q.soffitM2 = A; q.edgeLm = perim;
+    lines.push({ key: "soffit", label: "Soffit formwork", value: `${f1(A)} m²`, how: "the whole underside" });
+    lines.push({ key: "form", label: "Edge formwork", value: `${f1(perim)} m`, how: "the perimeter" });
+  }
+  q.concM3 = (q.slabM3 + q.beamM3) * (1 + a.concreteWastePct / 100);
+  lines.push({ key: "conc", label: `Concrete in all (N${EASY_GRADE})`, value: `${f2(q.concM3)} m³`, how: `${f2(q.slabM3 + q.beamM3)} m³ + ${a.concreteWastePct}% waste — ${Math.round((q.concM3 / Math.max(A, 1e-9)) * 1000)} mm average` });
+  return { group, ticks, area: A, side, perim, assumptions: a, qty: q, lines };
+}
+
+/** The build-up as a real quote element on the catalog's rows (the same rows the history figure uses). */
+export function fpElement(input, overrides) {
+  const b = fpBuildUp(input, overrides), q = b.qty;
+  const anyBeam = !!(b.ticks.edge || b.ticks.internal);
+  const it = newElementItem(typeById(b.group === "suspended" ? "suspended_slab" : anyBeam ? "raft_foundation" : "slab_on_ground"));
+  const qtys = {};
+  const put = (catKey, name, qty, dp = 2) => { const k = keyOf(catKey, name); if (k && qty > 0.0005) qtys[k] = round(qty, dp); };
+  put("CONCRETE", `${EASY_GRADE} mpa`, q.concM3);
+  put("PROCESSED BAR", EASY_BAR, q.barM, 1);
+  put("PROCESSED BAR", EASY_FP_LIG, q.ligM, 1);
+  put("SQUARE MESH", EASY_FP_MESH, q.meshM2, 1);
+  put("FORMWORK", b.group === "suspended" ? "Edgeform (suspended)" : "Edgeform", q.edgeLm, 1);
+  put("FORMWORK", "Edgeform >400mm deep", q.formM2, 1);
+  put("FORMWORK", "Conventional", q.soffitM2, 1);
+  put("OTHER ACCESSORIES", "Vapour barrier", q.membraneM2, 1);
+  put("OTHER ALLOWANCES", "Excavation", q.excM3);
+  return { item: { ...it, label: budgetTitle(b), measureM2: b.area, qtys }, build: b };
+}
+
+/**
+ * The first-principles figure: the build-up priced through the real costing, the labour & plant from the app's own
+ * crew plan (never from a past job). Needs only an area and the rates.
+ */
+export function easyFirstPrinciples(input, ctx) {
+  const area = n(input && input.area);
+  if (!(area > 0)) return { ok: false, why: "Type the slab's area." };
+  const { item, build } = fpElement(input, ctx && ctx.fp);
+  const p = priceElement(item, ctx.rates, ctx.marginPct, null);
+  // the crew and plant the app's own plan books for it — whole days, which is why a small slab is dear this way
+  const totals = computeElementCost(p.item, ctx.rates, "both").resourceTotals || {};
+  const crew = RESOURCE_COLS.filter((r) => n(totals[r.key]) > 0).map((r) => ({ key: r.key, name: r.name, unit: r.unit, qty: round(n(totals[r.key]), 2) }));
+  return { ok: true, crew, group: build.group, area, ticks: build.ticks, build, item: p.item, cost: p.cost, sell: p.sell, margin: p.margin, materials: p.materials, labour: p.labour,
+    costPerM2: p.cost / area, sellPerM2: p.sell / area, concM3: build.qty.concM3 };
+}
+
+/** How the two figures compare: first principles against past jobs, as a fraction (0.12 = 12% above). */
+export function fpAgainstHistory(fp, at) {
+  if (!fp || !fp.ok || !at || !at.ok || !(at.sellPerM2 > 0)) return null;
+  return fp.sellPerM2 / at.sellPerM2 - 1;
 }
