@@ -1097,33 +1097,55 @@ other margins should be entered in a new row under the element rows". Rules:
    (`project-margin`, ↺ `project-margin-reset` back to the Settings default),
    its markup on cost (`project-markup`), the sell the quote's OWN margins give
    — ex GST, inc GST and per m² of GFA (`margin-sell-ex` / `-inc` / `-m2`, the
-   register's totals, never a rung) — and the strip (`margin-blended`: the
-   pinned count and blended rate, with "all at N%" = what the project margin
-   alone would give, `computeMarginLadder(…, [pm])`). Under it `MarginPie.jsx`
-   (`margin-pie`) DRAWS `marginBreakdown(reg, {by, packages})` (`costing.js`,
-   pure, verify-covered) and prices nothing itself, so the slices always add
-   up to the register's sell: **"Cost & margin"** (`by: "makeup"` — own work
-   direct cost, subcontract quotes at cost, overheads & contingency = loaded −
-   cost, margin on own work, margin on the subcontract quotes; a slice of
-   nothing is left out) and **"By element / By package"** (`by: "parts"` —
-   each element's sell, or each package's in the package's own colour, largest
-   first, at most `MARGIN_PIE_MAX` = 8 with the rest folded into "Other (N)" —
-   a hue is never generated). The legend under the pie is its table view
-   (`margin-pie-row`: label, the slice's margin rate where it has one, $ and
-   share; `margin-pie-total` = the sell) and hovering a slice names it
-   (`margin-pie-hover`); colours are fixed per slice KEY (`PIE_COLOURS`, the
-   validated categorical order), never by size. The print report prints ONE
-   Margin row and the pie (`print-margin`, `print-margin-pie`, the make-up
-   view, no toggle); the .xls / .csv exports carry one project-margin row and a
-   MARGIN BREAKDOWN block (label, amount, share) in place of the rungs.
+   register's totals, never a rung) — the **blended margin** off the register
+   (`margin-blended-pct`), and the strip (`margin-blended`: the pinned count
+   and blended rate, with "all at N%" = what the project margin alone would
+   give, `computeMarginLadder(…, [pm])`). Under it `MarginPie.jsx`
+   (`margin-pie`) DRAWS and prices nothing itself. **It is TWO pies side by
+   side — the direct cost and the sell price — with an analysis under them
+   that reads ex GST by default** (Boma, same day: "pie chart should be two and
+   the bottom analysis should toggle between ex gst and plus gst with ex gst
+   as the default. the two pie charts should be side by side direct cost and
+   sell cost. the margin should be the blended margin from the margin
+   register"). **"Cost & margin"**: the left pie (`margin-pie-cost`) draws
+   `directCostBreakdown(items, rates, scope)` (`costing.js`, pure — materials
+   & supplies, labour & plant, subcontract quotes at cost, other items; its
+   total IS the grand total; a slice of nothing is left out) and the right pie
+   (`margin-pie-sell`) draws `marginBreakdown(reg)` = THREE slices — direct
+   cost, overheads & contingency (loaded − cost) and ONE margin slice at the
+   register's BLENDED rate ("Margin — blended · N%"; its share of the sell IS
+   the blended margin — never a slice per class). **"By element / By
+   package"** (`by: "parts"`): the same parts on both pies in the same colours
+   — each one's direct cost on the left, its sell on the right (a package in
+   its own colour, largest first, at most `MARGIN_PIE_MAX` = 8 with the rest
+   folded into "Other (N)" — a hue is never generated). Slices carry
+   `data-pie="cost|sell"`; each pie is captioned with its total
+   (`margin-pie-cost-headline` / `-sell-headline`); the pies are responsive
+   SVGs (up to 220 px). The **Analysis** table is the table view of both
+   (`margin-pie-row`, `data-section` cost / sell / parts; totals
+   `margin-pie-cost-total` and `margin-pie-total`) and its toggle
+   `margin-pie-gst-ex` / `margin-pie-gst-inc` (`data-gst` on the block, ex GST
+   on every open, session-only) re-states every $ × (1 + `getGstRate()`) —
+   shares never move, and no GST figure is spelled in the component. Hovering
+   a slice or a row names it (`margin-pie-hover`: "of the direct cost" / "of
+   the sell price"); colours are fixed per slice KEY (`PIE_COLOURS`, the
+   validated categorical order — cost pie blue / orange / aqua / yellow, sell
+   pie violet / magenta / green), never by size. The print report prints ONE
+   Margin row and both pies with the analysis ex GST (`print-margin`,
+   `print-margin-pie`, the make-up view, no toggles); the .xls / .csv exports
+   carry one project-margin row, a MARGIN BREAKDOWN block and a DIRECT COST
+   BREAKDOWN block (label, amount, share) in place of the rungs.
    `computeMarginLadder` stays (rule 4 of the costing rules, the Dashboard,
    the on-cost subtotal); `marginStepsAround` / `getMarginSteps` are no longer
    read by any screen and Settings no longer asks for "Margin ladder rungs" (a
-   stored `marginStepsPct` is left alone). `verify.mjs` pins the breakdown
-   (sums, the fixed order, the piler's 8% on its slice, packages, Other,
-   nothing priced) and the wiring; `test-margin-pie-soil.mjs` proves the card,
-   the five slices, the legend, the hover, by element, the margin and markup
-   boxes moving the pie, ↺ and the print (44 checks with the row sell rates and the spoil tick).
+   stored `marginStepsPct` is left alone). `verify.mjs` pins both breakdowns
+   (sums, the fixed order, the blended rate on the one margin slice, the
+   subcontract quote out of materials, packages, Other, nothing priced) and
+   the wiring; `test-margin-pie-soil.mjs` proves the card, both pies side by
+   side, the blended tile, the analysis ex GST and × 1.1 on the toggle with the
+   shares unmoved, both hovers, by element, the margin and markup boxes moving
+   the pie, ↺ and the print (64 checks with the full-width editor, the row
+   sell rates and the spoil tick).
    **The markup is typed too** (Grady, 1 Nov 2026: "i want
    the markup editable too"): the project rung's "= markup on cost" cell
    (`project-markup`), the register's overall markup box and every register
@@ -6255,15 +6277,27 @@ if Estimates gains an element type Quotes already has a match for.
   the tender carry) over the SAME measures `computeElementUnitRates` uses (the
   No., lm and m² typed in Project Geometry, then the poured m³). `ElementCard`
   takes the editor's quote as `sellBasis` and the panel (`element-rates`)
-  shows "Sell $… ex GST · N%" (`element-sell`), then per measure the sell
-  rate with its measurement (`element-sell-rate`, `data-unit`) and, small
-  under it, the same rate at direct cost (`element-cost-rate`); priced with
-  no measure it says to enter one in Project Geometry (`element-no-measure`).
+  shows "Sell $… ex GST · N%" (`element-sell`), then a two-column table
+  (`element-rate-table`, one `element-rate-row[data-unit]` per measure) headed
+  **Geometry | Sell rate** — the measurement ALONE on the left
+  (`element-geometry`: "205 m²") and on the right the sell rate
+  (`element-sell-rate`) with, small under it, the same rate at direct cost
+  (`element-cost-rate`) — Boma, same day: "the geometry and measurements and
+  quantities should be seperately shown so its easy for him to understand"; a
+  measurement is never printed inside a price line. Priced with no measure it
+  says to enter one in Project Geometry (`element-no-measure`).
   **It was asked for as a trial and is ONE commit**: without the `sellBasis`
   prop the card renders the cost benchmark panel exactly as before, so
   removing that one prop in `App.jsx` (or reverting the commit) puts it back —
   keep it that way until Boma confirms it stays. Verify-covered;
   `test-margin-pie-soil.mjs` proves the panel on a row with a pinned sub quote.
+- **The editor fills the window** (Boma, 6 Dec 2026, on a wide screen with
+  empty margins either side: "expand and fill the width more"): the editor's
+  header row, toolbar rows and the two-column grid (`editor-grid`) are
+  `w-full` — the 1900 px centred cap is gone — and the summary rail widens
+  with the screen (380 px from `lg`, 460 px from `2xl`, 560 px from 2200 px).
+  The Dashboard keeps its own width. Do not put a `max-w-[…] mx-auto` back on
+  an editor row.
 - Element cards can be put in any order at any time: the ▲ ▼ arrows on a
   card's header (`onMoveUp` / `onMoveDown` → `moveItem` in App.jsx) or
   dragging a header onto another card (`onReorder` → `reorderItems`, the

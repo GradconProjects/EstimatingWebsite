@@ -19,7 +19,7 @@
  *   can't accept the HTML clipboard format still gets usable text).
  */
 import { FULL_CATALOG, RESOURCE_COLS, CATEGORY_ORDER, SECTION_ORDER } from "../data/catalog.js";
-import { computeElementCost, computeGrandTotal, computeMarginLadder, computeMarginRegister, projectMargin, marginBreakdown, rateKey, rowRate, computeRowTotal, rowContext, getDefaultMargin, getMarginSteps, additionalRowsFor, additionalRowTotal, autoSoilRemoval, autoBlindingConcrete, autoMinimumCartage, autoConcreteSurcharge, autoEnvironmentLevy, autoSpecialistFees, categoryAppliesTo, elementScope, categoryChargedUnder, scopeLabel, isBlindingProduct, blindingIncluded, catalogRate, rowUnit, stockNote } from "./costing.js";
+import { computeElementCost, computeGrandTotal, computeMarginLadder, computeMarginRegister, projectMargin, marginBreakdown, directCostBreakdown, rateKey, rowRate, computeRowTotal, rowContext, getDefaultMargin, getMarginSteps, additionalRowsFor, additionalRowTotal, autoSoilRemoval, autoBlindingConcrete, autoMinimumCartage, autoConcreteSurcharge, autoEnvironmentLevy, autoSpecialistFees, categoryAppliesTo, elementScope, categoryChargedUnder, scopeLabel, isBlindingProduct, blindingIncluded, catalogRate, rowUnit, stockNote } from "./costing.js";
 import { packageLabelFor, hasPackages, computePackageTotals } from "./packages.js";
 import { GRADCON_LOGO_DATA_URI } from "./logo.js";
 
@@ -277,6 +277,13 @@ ${summaryRows.join("\n")}
       marginRowsHtml.push(tr(td("Margin breakdown — where the sell price goes", { bold: true, bg: COLORS.navy, color: COLORS.navyText }) + td("Amount (ex GST)", { bold: true, bg: COLORS.navy, color: COLORS.navyText, align: "right" }) + td("Share of sell", { bold: true, bg: COLORS.navy, color: COLORS.navyText, align: "right" }) + td("", { bg: COLORS.navy })));
       bd.slices.forEach((x) => marginRowsHtml.push(tr(td(esc(x.label), {}) + td(x.value.toFixed(2), { align: "right", numeric: true }) + td(pctStr(x.share), { align: "right" }) + td("", {}))));
     }
+    // … and what the direct cost is made of (the other pie — directCostBreakdown)
+    const cb = directCostBreakdown(items, rates, quote.scope);
+    if (cb.slices.length) {
+      marginRowsHtml.push(tr(td("", {}) + td("", {}) + td("", {}) + td("", {})));
+      marginRowsHtml.push(tr(td("Direct cost breakdown — what the cost is made of", { bold: true, bg: COLORS.navy, color: COLORS.navyText }) + td("Amount (ex GST)", { bold: true, bg: COLORS.navy, color: COLORS.navyText, align: "right" }) + td("Share of cost", { bold: true, bg: COLORS.navy, color: COLORS.navyText, align: "right" }) + td("", { bg: COLORS.navy })));
+      cb.slices.forEach((x) => marginRowsHtml.push(tr(td(esc(x.label), {}) + td(x.value.toFixed(2), { align: "right", numeric: true }) + td(pctStr(x.share), { align: "right" }) + td("", {}))));
+    }
   }
   // the margin register: every line at its own rate (lib/costing.js computeMarginRegister)
   if (reg.lines.length) {
@@ -413,6 +420,13 @@ export function buildQuoteCsv(quote, items, rates, categoryOrder = CATEGORY_ORDE
       lines.push(csvRow("MARGIN BREAKDOWN — where the sell price goes"));
       lines.push(csvRow("Part", "Amount (ex GST)", "Share of sell"));
       bd.slices.forEach((x) => lines.push(csvRow(x.label, x.value.toFixed(2), `${Math.round(x.share * 1000) / 10}%`)));
+    }
+    const cb = directCostBreakdown(items, rates, quote.scope);
+    if (cb.slices.length) {
+      lines.push("");
+      lines.push(csvRow("DIRECT COST BREAKDOWN — what the cost is made of"));
+      lines.push(csvRow("Part", "Amount (ex GST)", "Share of cost"));
+      cb.slices.forEach((x) => lines.push(csvRow(x.label, x.value.toFixed(2), `${Math.round(x.share * 1000) / 10}%`)));
     }
   }
   if (reg.lines.length) {

@@ -1273,8 +1273,9 @@ function ProjectEditor({ project, allProjects, rates: liveRates, setRates: setLi
     <div className="min-h-screen bg-neutral-100 print:bg-white text-neutral-900 font-sans">
       <div className="print:hidden sticky top-0 z-30 bg-blue-950 text-white shadow-md">
         {/* Full width (Grady, 23 Oct 2026: "app too limited to the middle/centre. expand and make responsive"): the
-            editor spans the window up to 1900 px and the header's button group wraps under the name when it must. */}
-        <div className="max-w-[1900px] mx-auto px-4 py-2.5 flex items-center gap-4 flex-wrap">
+            editor spans the WHOLE window (the 1900 px cap went on 6 Dec 2026 — Boma: "expand and fill the width more") and the
+            header's button group wraps under the name when it must. */}
+        <div className="w-full px-4 py-2.5 flex items-center gap-4 flex-wrap" data-testid="editor-header-row">
           <button
             onClick={onBack}
             className="flex items-center gap-1 px-2 py-2 rounded-lg hover:bg-blue-900 text-blue-200 hover:text-white text-sm flex-none transition-colors"
@@ -1426,7 +1427,7 @@ function ProjectEditor({ project, allProjects, rates: liveRates, setRates: setLi
         </div>
       </div>
 
-      <div className="print:hidden max-w-[1900px] mx-auto px-4 py-4 flex items-center justify-between">
+      <div className="print:hidden w-full px-4 py-4 flex items-center justify-between">
         <div className="flex items-center gap-3 text-xs text-neutral-500">
           <span>Date:</span>
           <input
@@ -1479,7 +1480,7 @@ function ProjectEditor({ project, allProjects, rates: liveRates, setRates: setLi
         </div>
       </div>
       {overallStatus === "error" && (
-        <div className="print:hidden max-w-[1900px] mx-auto px-4 pb-3">
+        <div className="print:hidden w-full px-4 pb-3">
           <div className="flex items-start gap-2 rounded-lg border border-red-300 bg-red-50 text-red-800 text-sm px-4 py-3">
             <AlertTriangle size={18} className="flex-none mt-0.5" />
             <div>
@@ -1499,7 +1500,8 @@ function ProjectEditor({ project, allProjects, rates: liveRates, setRates: setLi
         />
       )}
 
-      <div className="print:hidden max-w-[1900px] mx-auto px-4 pb-16 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_380px] gap-4 items-start">
+      {/* the editor fills the window (Boma, 6 Dec 2026: "expand and fill the width more") — no centred cap; the summary rail widens with it */}
+      <div className="print:hidden w-full px-4 pb-16 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_380px] 2xl:grid-cols-[minmax(0,1fr)_460px] min-[2200px]:grid-cols-[minmax(0,1fr)_560px] gap-4 items-start" data-testid="editor-grid">
         <div className="space-y-3">
           <RateValidityBanner rates={liveRates} cleared={clearedNotices} onClear={clearNoticeOn} />
           {quote.source && quote.source.kind === "mail" && !isNoticeCleared(clearedNotices, NOTICE_IDS.inbox, quote.source.messageId) && (() => {

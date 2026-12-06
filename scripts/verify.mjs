@@ -6846,7 +6846,7 @@ await checkAsync("Spoil removal is OPTIONAL (Boma, 6 Dec 2026): a new element ad
   assert.match(src, /export function autoSoilRemoval\(item, rates\) \{\n  return soilAutoOn\(item\) \? soilRemovalOffer\(item, rates\) : null;/, "ONE auto row, gated by ONE reading");
 });
 
-check("The margin ladder is gone; the pie draws the margin register's own breakdown (Boma, 6 Dec 2026) — slices add up to the sell, by make-up and by part", () => {
+check("The margin ladder is gone; TWO pies draw the direct cost and the margin register's own sell breakdown (Boma, 6 Dec 2026) — slices add up, the margin is the blended one, by make-up and by part", () => {
   const C = costingAll;
   const rates = C.defaultRates();
   const types = catalogAll.ELEMENT_TYPES;
@@ -6858,20 +6858,32 @@ check("The margin ladder is gone; the pie draws the margin register's own breakd
   const quote = { overheadPct: 0.08, contingencyPct: 0.05, marginPct: 0.25, items: [a, b] };
   const reg = C.computeMarginRegister([a, b], rates, quote, "both");
   const near = (x, y) => Math.abs(x - y) < 1e-6;
-  // make-up: five slices, in a fixed order, adding up to the register's sell
+  // make-up (the SELL pie): direct cost, on-costs and ONE margin at the register's blended rate, adding up to the sell
   const mu = C.marginBreakdown(reg);
-  assert.deepEqual(mu.slices.map((x) => x.key), ["own-cost", "sub-cost", "oncosts", "own-margin", "sub-margin"]);
+  assert.deepEqual(mu.slices.map((x) => x.key), ["cost", "oncosts", "margin"]);
   assert.ok(near(mu.slices.reduce((t, x) => t + x.value, 0), reg.totals.sell) && near(mu.total, reg.totals.sell), "the slices ARE the sell price");
   assert.ok(near(mu.slices.reduce((t, x) => t + x.share, 0), 1));
   const by = Object.fromEntries(mu.slices.map((x) => [x.key, x]));
-  assert.ok(near(by["own-cost"].value, reg.byClass.own.cost) && near(by["sub-cost"].value, 20000));
+  assert.ok(near(by.cost.value, reg.totals.cost), "the direct cost — own work and subcontract quotes together");
   assert.ok(near(by.oncosts.value, reg.totals.loaded - reg.totals.cost), "overheads + contingency");
-  assert.ok(near(by["own-margin"].value, reg.byClass.own.sell - reg.byClass.own.loaded) && near(by["own-margin"].margin, 0.25));
-  assert.ok(near(by["sub-margin"].value, reg.byClass.sub.sell - reg.byClass.sub.loaded) && near(by["sub-margin"].margin, 0.08), "the piler's pass-through rate rides on its slice");
-  assert.ok(near(by["own-margin"].value + by["sub-margin"].value, reg.totals.sell - reg.totals.loaded), "the two margin slices are the whole margin");
-  // no subcontract quote, no on-costs: those slices are left out, never drawn at nothing
+  assert.ok(near(by.margin.value, reg.totals.sell - reg.totals.loaded) && near(by.margin.margin, reg.totals.blended), "ONE margin slice, at the register's BLENDED rate");
+  assert.ok(reg.totals.blended < 0.25 && reg.totals.blended > 0.08, "the piler's 8% pulls the blended rate under the project's 25%");
+  assert.ok(near(by.margin.share, reg.totals.blended), "the margin slice's share of the sell IS the blended margin");
+  // no on-costs: that slice is left out, never drawn at nothing
   const plain = C.marginBreakdown(C.computeMarginRegister([a], rates, { overheadPct: 0, contingencyPct: 0, marginPct: 0.25 }, "both"));
-  assert.deepEqual(plain.slices.map((x) => x.key), ["own-cost", "own-margin"]); assert.ok(near(plain.slices[1].share, 0.25));
+  assert.deepEqual(plain.slices.map((x) => x.key), ["cost", "margin"]); assert.ok(near(plain.slices[1].share, 0.25));
+  // the DIRECT COST pie: materials, labour & plant, subcontract quotes, other items — adding up to the register's cost
+  const dc = C.directCostBreakdown([a, b], rates, "both");
+  assert.ok(near(dc.total, reg.totals.cost) && near(dc.total, C.computeGrandTotal([a, b], rates, "both")), "the cost pie IS the grand total");
+  assert.ok(near(dc.slices.reduce((t, x) => t + x.value, 0), dc.total) && near(dc.slices.reduce((t, x) => t + x.share, 0), 1));
+  const dby = Object.fromEntries(dc.slices.map((x) => [x.key, x]));
+  assert.ok(near(dby.sub.value, 20000), "the subcontract quote at cost, out of the materials slice");
+  assert.ok(near(dby.labour.value, [a, b].reduce((t, it) => t + computeElementCost(it, rates, "both").labourTotal, 0)));
+  assert.ok(dby.materials.value > 0 && near(dby.materials.value, dc.total - 20000 - dby.labour.value - (dby.other ? dby.other.value : 0)));
+  assert.deepEqual(dc.slices.map((x) => x.key), ["materials", "labour", "sub", "other"].filter((k) => dby[k]), "a fixed order; a slice of nothing is left out");
+  assert.ok(!C.directCostBreakdown([a], rates, "both").slices.some((x) => x.key === "sub"), "no subcontract quote, no slice");
+  assert.deepEqual(C.directCostBreakdown([], rates, "both").slices, []);
+  assert.ok(near(C.directCostBreakdown([a, b], rates, "materials").total, C.computeGrandTotal([a, b], rates, "materials")), "the project scope prices the pie as it prices the quote");
   // by part: each element's sell; on a packaged project each package's, an unknown package under Unassigned
   const parts = C.marginBreakdown(reg, { by: "parts" });
   assert.deepEqual(parts.slices.map((x) => x.key), [`el:${reg.elements.slice().sort((x, y) => y.sell - x.sell)[0].id}`, `el:${reg.elements.slice().sort((x, y) => y.sell - x.sell)[1].id}`]);
@@ -6893,14 +6905,18 @@ check("The margin ladder is gone; the pie draws the margin register's own breakd
   // the wiring: no ladder of rungs on the rail, the print or the exports; the project margin is still typed on the card
   const qs = fs.readFileSync(new URL("../src/components/QuoteSummary.jsx", import.meta.url), "utf8");
   assert.ok(!/Margin Ladder/.test(qs) && !/marginStepsAround\(pm\)/.test(qs), "the rail lists no rungs");
-  assert.match(qs, /<MarginPie reg=\{reg\} quote=\{quote\} \/>/); assert.match(qs, /data-testid="project-margin"/); assert.match(qs, /data-testid="project-markup"/); assert.match(qs, /data-testid="margin-blended"/);
+  assert.match(qs, /<MarginPie reg=\{reg\} quote=\{quote\} costParts=\{costParts\} \/>/); assert.match(qs, /directCostBreakdown\(summaryItems, rates, scope\)/); assert.match(qs, /"margin-blended-pct"/); assert.match(qs, /data-testid="project-margin"/); assert.match(qs, /data-testid="project-markup"/); assert.match(qs, /data-testid="margin-blended"/);
   const pie = fs.readFileSync(new URL("../src/components/MarginPie.jsx", import.meta.url), "utf8");
   assert.match(pie, /marginBreakdown\(reg, \{ by, packages: pkgs \}\)/, "the pie draws the ONE breakdown and prices nothing itself");
   assert.ok(!/computeElementCost|computeRowTotal|sellAtMargin/.test(pie));
+  // two pies side by side, and the analysis toggles ex GST (the default) / + GST through the ONE GST rate
+  assert.match(pie, /\[\["cost", "Direct cost", costSlices, costColour, costTotal\], \["sell", "Sell price", sell\.slices, sellColour, sell\.total\]\]/);
+  assert.match(pie, /const \[gst, setGst\] = useState\(false\)/, "ex GST unless switched"); assert.match(pie, /const k = gst \? 1 \+ getGstRate\(\) : 1;/);
+  assert.match(pie, /-gst-ex`/); assert.match(pie, /-gst-inc`/); assert.ok(!/1\.1\b/.test(pie), "never a GST figure spelled inline");
   const pr = fs.readFileSync(new URL("../src/components/PrintQuoteReport.jsx", import.meta.url), "utf8");
-  assert.ok(!/Margin Ladder/.test(pr)); assert.match(pr, /testId="print-margin-pie"/);
+  assert.ok(!/Margin Ladder/.test(pr)); assert.match(pr, /testId="print-margin-pie"/); assert.match(pr, /costParts=\{directCostBreakdown\(items, rates, quote\.scope\)\}/);
   const ex = fs.readFileSync(new URL("../src/lib/exportQuote.js", import.meta.url), "utf8");
-  assert.ok(!/MARGIN LADDER/.test(ex) && !/marginStepsAround/.test(ex)); assert.match(ex, /MARGIN BREAKDOWN/);
+  assert.ok(!/MARGIN LADDER/.test(ex) && !/marginStepsAround/.test(ex)); assert.match(ex, /MARGIN BREAKDOWN/); assert.match(ex, /DIRECT COST BREAKDOWN/);
   const shell = fs.readFileSync(new URL("../portal/portal-shell.html", import.meta.url), "utf8");
   assert.ok(!/settings-margin-steps/.test(shell), "Settings no longer asks for ladder rungs");
 });
@@ -6935,6 +6951,8 @@ check("The element row shows its SELL rates (Boma for Grady, 6 Dec 2026): sell �
   const ec = fs.readFileSync(new URL("../src/components/ElementCard.jsx", import.meta.url), "utf8");
   assert.match(ec, /sellBasis \? computeElementSellRates\(item, rates, sellBasis, projectScope\) : null/);
   assert.match(ec, /data-testid="element-sell-rate"/); assert.match(ec, /data-testid="element-cost-rate"/); assert.match(ec, /data-testid="element-sell"/);
+  // the geometry sits in its OWN column, apart from the rates (same day: "geometry and measurements and quantities should be separately shown")
+  assert.match(ec, /data-testid="element-geometry"/); assert.match(ec, /<th className="text-left font-medium pt-1 pr-2">Geometry<\/th>/); assert.match(ec, /Sell rate<\/th>/);
   assert.match(ec, /\)\) : unitRates\.length > 0 && \(/, "without the basis the row is the cost benchmark it was");
   assert.match(fs.readFileSync(new URL("../src/App.jsx", import.meta.url), "utf8"), /sellBasis=\{quote\}/);
 });

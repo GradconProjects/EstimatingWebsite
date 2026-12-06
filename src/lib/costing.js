@@ -1609,8 +1609,8 @@ export function computeMarginRegister(items, rates, quote, projectScope) {
  * The margin breakdown behind the Quote Summary's pie (Boma, 6 Dec 2026: "remove the old margin ladder but rather make a
  * pie chart from the new margin breakdown"). A READING of the register, never a second pricing — the slices add up to
  * the register's sell (ex GST):
- *   "makeup"  what the price is made of: own-work direct cost, subcontract quotes at cost, on-costs (overheads +
- *             contingency = loaded − cost), margin on own work, margin on the subcontract quotes;
+ *   "makeup"  what the price is made of: the direct cost, the on-costs (overheads + contingency = loaded − cost) and
+ *             ONE margin slice at the register's blended rate;
  *   "parts"   who carries it: the sell of each package (a packaged project) or each element, largest first, at most
  *             MARGIN_PIE_MAX slices with the rest folded into "Other" (a hue is never generated or reused).
  * A slice of nothing is left out. Every slice: {key, label, value, share, cost, margin}.
@@ -1643,15 +1643,39 @@ export function marginBreakdown(reg, { by = "makeup", packages = [] } = {}) {
     }
     return done(list.map((g) => ({ key: g.key, label: g.label, value: g.value, cost: g.cost, margin: g.value > 0 ? 1 - g.loaded / g.value : null })));
   }
-  const own = (r.byClass && r.byClass.own) || { cost: 0, loaded: 0, sell: 0 };
-  const sub = (r.byClass && r.byClass.sub) || { cost: 0, loaded: 0, sell: 0 };
+  // the SELL pie: the direct cost, the on-costs laid on it, and ONE margin slice at the register's BLENDED rate
+  // (Boma, 6 Dec 2026: "the margin should be the blended margin from the margin register")
+  const t = r.totals || { cost: 0, loaded: 0, sell: 0, blended: null };
   return done([
-    { key: "own-cost", label: "Own work — direct cost", value: own.cost, cost: own.cost, margin: null },
-    { key: "sub-cost", label: "Subcontract quotes — at cost", value: sub.cost, cost: sub.cost, margin: null },
-    { key: "oncosts", label: "Overheads & contingency", value: (own.loaded - own.cost) + (sub.loaded - sub.cost), cost: 0, margin: null },
-    { key: "own-margin", label: "Margin on own work", value: own.sell - own.loaded, cost: 0, margin: own.margin },
-    { key: "sub-margin", label: "Margin on subcontract quotes", value: sub.sell - sub.loaded, cost: 0, margin: sub.margin },
+    { key: "cost", label: "Direct cost", value: t.cost, cost: t.cost, margin: null },
+    { key: "oncosts", label: "Overheads & contingency", value: t.loaded - t.cost, cost: 0, margin: null },
+    { key: "margin", label: "Margin — blended", value: t.sell - t.loaded, cost: 0, margin: t.blended },
   ]);
+}
+/**
+ * What the DIRECT COST is made of — the pie beside the sell pie (Boma, 6 Dec 2026: "the two pie charts should be side by
+ * side direct cost and sell cost"). A READING of `computeElementCost` over the elements the register prices (cost > 0),
+ * so its total IS the register's cost: materials & supplies (every charged band less the subcontract quotes), labour &
+ * plant (the crew sheet), subcontract quotes (`subcontractQuoteLines`) and other items (custom rows under no band).
+ * A slice of nothing is left out. {total, slices: [{key, label, value, share}]}.
+ */
+export function directCostBreakdown(items, rates, projectScope) {
+  let materials = 0, labour = 0, sub = 0, other = 0;
+  (items || []).forEach((it) => {
+    const c = computeElementCost(it, rates, projectScope);
+    if (!(c.total > 0)) return;
+    const s = subcontractQuoteLines(it, rates, projectScope).reduce((a, l) => a + l.cost, 0);
+    sub += s; labour += c.labourTotal || 0; other += c.additionalTotal || 0;
+    materials += c.total - s - (c.labourTotal || 0) - (c.additionalTotal || 0);
+  });
+  const total = materials + labour + sub + other;
+  const list = [
+    { key: "materials", label: "Materials & supplies", value: materials },
+    { key: "labour", label: "Labour & plant", value: labour },
+    { key: "sub", label: "Subcontract quotes", value: sub },
+    { key: "other", label: "Other items", value: other },
+  ].filter((x) => x.value > 0.005);
+  return { total, slices: list.map((x) => ({ ...x, share: total > 0 ? x.value / total : 0 })) };
 }
 /** The ladder's rungs with the project margin among them — the rail no longer lists rungs (6 Dec 2026); kept for a caller that wants them. */
 /** Markup on COST ↔ margin on SELL (rule 4): a 33.3% markup is a 25% margin. Typed either way, stored as the margin. */

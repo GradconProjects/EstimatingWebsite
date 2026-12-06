@@ -742,7 +742,7 @@ export default function ElementCard({ item, rates, onChange, onRemove, onDuplica
       <div
         data-band="labour"
         data-testid="element-rates"
-        className={`hidden md:flex w-60 flex-none rounded-xl border border-amber-900 bg-amber-900 shadow-sm flex-col justify-center gap-1 px-3 py-2 ${cardOpen ? "self-start" : "self-stretch"}`}
+        className={`hidden md:flex w-64 flex-none rounded-xl border border-amber-900 bg-amber-900 shadow-sm flex-col justify-center gap-1 px-3 py-2 ${cardOpen ? "self-start" : "self-stretch"}`}
         title="Sell rates: this element's SELL price (its cost with the project's overheads and contingency, at its own margins — the figure in the Margin Register) divided by each measure beside it. The No., lm and m² are the measurements entered in the Project Geometry table (auto-filled from the Estimates takeoff, editable there); the m³ is this element's own poured concrete. The small line under each is the same rate at direct cost."
       >
         <div className="font-mono tabular-nums whitespace-nowrap leading-4 text-[11px] text-amber-200" data-testid="element-sell">
@@ -750,16 +750,34 @@ export default function ElementCard({ item, rates, onChange, onRemove, onDuplica
           <span className="font-bold text-orange-300">{money2(sellRates.sell)}</span>
           <span className="text-[10px] text-amber-300"> ex GST · {Math.round(sellRates.margin * 1000) / 10}%</span>
         </div>
-        {sellRates.rates.map((u) => (
-          <div key={u.unit} className="font-mono tabular-nums whitespace-nowrap leading-4" data-testid="element-sell-rate" data-unit={u.unit}>
-            <div>
-              <span className="text-[15px] font-bold text-orange-300">{money2(u.sellRate)}</span>
-              <span className="text-[11px] font-semibold text-amber-200"> /{u.unit}</span>
-              <span className="text-[10px] text-amber-300"> · {u.qty.toLocaleString("en-AU")} {u.unit}</span>
-            </div>
-            <div className="text-[10px] text-amber-300 opacity-80" data-testid="element-cost-rate">cost {money2(u.costRate)} /{u.unit}</div>
-          </div>
-        ))}
+        {/* geometry on the left, the rates on the right — two columns, so a measurement is never read as part of a price */}
+        {sellRates.rates.length > 0 && (
+          <table className="w-full border-t border-amber-800/70 mt-0.5" data-testid="element-rate-table">
+            <thead>
+              <tr className="font-sans uppercase tracking-wide text-[9px] text-amber-300">
+                <th className="text-left font-medium pt-1 pr-2">Geometry</th>
+                <th className="text-right font-medium pt-1">Sell rate</th>
+              </tr>
+            </thead>
+            <tbody className="font-mono tabular-nums whitespace-nowrap">
+              {sellRates.rates.map((u) => (
+                <tr key={u.unit} className="align-top border-t border-amber-800/40" data-testid="element-rate-row" data-unit={u.unit}>
+                  <td className="py-0.5 pr-2 text-left" data-testid="element-geometry">
+                    <span className="text-[13px] font-semibold text-amber-100">{u.qty.toLocaleString("en-AU")}</span>
+                    <span className="text-[11px] text-amber-200"> {u.unit}</span>
+                  </td>
+                  <td className="py-0.5 text-right leading-4">
+                    <div data-testid="element-sell-rate" data-unit={u.unit}>
+                      <span className="text-[14px] font-bold text-orange-300">{money2(u.sellRate)}</span>
+                      <span className="text-[11px] font-semibold text-amber-200"> /{u.unit}</span>
+                    </div>
+                    <div className="text-[10px] text-amber-300 opacity-80" data-testid="element-cost-rate">cost {money2(u.costRate)} /{u.unit}</div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
         {sellRates.rates.length === 0 && (
           <div className="text-[10px] leading-snug text-amber-300 whitespace-normal" data-testid="element-no-measure">No measure yet — enter its No., lm or m² in Project Geometry for a sell rate.</div>
         )}

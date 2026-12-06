@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { CATEGORY_ORDER, SECTION_ORDER } from "../data/catalog.js";
 import { isDone } from "../lib/workTrail.js";
-import { computeElementCost, computeGrandTotal, computeExcludedTotals, computeProvisionalTotals, isProvisional, computeMarginLadder, money, money2, getDefaultMargin, scopeLabel, computeMarginRegister, inheritedMargin, projectMargin, pinnedMargin, elementMargin, markupFromMargin, marginFromMarkup } from "../lib/costing.js";
+import { computeElementCost, computeGrandTotal, computeExcludedTotals, computeProvisionalTotals, isProvisional, computeMarginLadder, money, money2, getDefaultMargin, scopeLabel, computeMarginRegister, directCostBreakdown, inheritedMargin, projectMargin, pinnedMargin, elementMargin, markupFromMargin, marginFromMarkup } from "../lib/costing.js";
 import { NumInput, PctInput } from "./atoms.jsx";
 import MarginPie from "./MarginPie.jsx";
 import { itemsByStage, stageColour } from "../lib/elementStages.js";
@@ -25,6 +25,8 @@ export default function QuoteSummary({
   // element's row, and the register prices the lot (lib/costing.js).
   const pm = projectMargin(quote || {});
   const reg = useMemo(() => computeMarginRegister(summaryItems, rates, quote || {}, scope), [summaryItems, rates, quote, scope]);
+  // what the direct cost is made of — the left pie (the right one is the register's sell)
+  const costParts = useMemo(() => directCostBreakdown(summaryItems, rates, scope), [summaryItems, rates, scope]);
   const sellById = useMemo(() => { const m = {}; reg.elements.forEach((e) => { m[e.id] = e; }); return m; }, [reg]);
   // Folded two levels deep — category (Foundations, Suspended Structure...)
   // then section within it — matching the Add-Element dropdown's grouping.
@@ -239,8 +241,8 @@ export default function QuoteSummary({
                 : <span className="font-mono tabular-nums">{(markupFromMargin(pm) * 100).toFixed(1)}%</span>}
             </span>
           </div>
-          <div className="grid grid-cols-3 gap-2 pt-1 border-t border-neutral-100">
-            {[["Sell (ex GST)", money(reg.totals.sell), "margin-sell-ex"], ["Sell (inc GST)", money(reg.totals.sellIncGst), "margin-sell-inc"], ["$/m² GFA", Number(gfa) > 0 && reg.totals.sell > 0 ? money2(reg.totals.sell / Number(gfa)) : "—", "margin-sell-m2"]].map(([label, value, tid]) => (
+          <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 pt-1 border-t border-neutral-100">
+            {[["Sell (ex GST)", money(reg.totals.sell), "margin-sell-ex"], ["Sell (inc GST)", money(reg.totals.sellIncGst), "margin-sell-inc"], ["Blended margin", reg.totals.sell > 0 ? pctLabel(reg.totals.blended) : "—", "margin-blended-pct"], ["$/m² GFA", Number(gfa) > 0 && reg.totals.sell > 0 ? money2(reg.totals.sell / Number(gfa)) : "—", "margin-sell-m2"]].map(([label, value, tid]) => (
               <div key={tid}>
                 <div className="text-[10px] uppercase tracking-wide text-neutral-500">{label}</div>
                 <div className="font-mono tabular-nums font-semibold text-neutral-900" data-testid={tid}>{value}</div>
@@ -256,7 +258,7 @@ export default function QuoteSummary({
           </span>
           <span className="font-mono tabular-nums text-neutral-500" title="What every line at the project margin alone would sell for">{reg.pinned > 0 && atProject ? <>all at {pctLabel(pm)}: {money(atProject.sellExGst)}</> : null}</span>
         </div>
-        <MarginPie reg={reg} quote={quote} />
+        <MarginPie reg={reg} quote={quote} costParts={costParts} />
         {requestAdvice && setProjectMargin && items.length > 0 && (
           <MarginAdvice requestAdvice={requestAdvice} current={pm} onUse={(m) => setProjectMargin(m)} />
         )}

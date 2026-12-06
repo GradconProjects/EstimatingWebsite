@@ -4,7 +4,7 @@ import {
 import { markupSrc } from "../lib/markupStore.js";
 import MarginPie from "./MarginPie.jsx";
 import {
-  computeElementCost, computeGrandTotal, computeMarginLadder, computeMarginRegister, projectMargin, markupFromMargin, rateKey, rowRate, computeRowTotal, rowContext, money, money2, getDefaultMargin, getMarginSteps, autoSoilRemoval, autoBlindingConcrete, autoMinimumCartage, autoConcreteSurcharge, autoEnvironmentLevy, additionalRowsFor, additionalRowTotal, autoSpecialistFees, categoryAppliesTo, computeExcludedTotals, categoryChargedUnder, scopeLabel, isProvisional, computeProvisionalTotals, isBlindingProduct, blindingIncluded, catalogRate, rowUnit, stockNote } from "../lib/costing.js";
+  computeElementCost, computeGrandTotal, computeMarginLadder, computeMarginRegister, directCostBreakdown, projectMargin, markupFromMargin, rateKey, rowRate, computeRowTotal, rowContext, money, money2, getDefaultMargin, getMarginSteps, autoSoilRemoval, autoBlindingConcrete, autoMinimumCartage, autoConcreteSurcharge, autoEnvironmentLevy, additionalRowsFor, additionalRowTotal, autoSpecialistFees, categoryAppliesTo, computeExcludedTotals, categoryChargedUnder, scopeLabel, isProvisional, computeProvisionalTotals, isBlindingProduct, blindingIncluded, catalogRate, rowUnit, stockNote } from "../lib/costing.js";
 import { itemsByPackage, hasPackages, computePackageTotals, packageName, packageColour, inkFor } from "../lib/packages.js";
 import { GRADCON_LOGO_DATA_URI } from "../lib/logo.js";
 
@@ -224,7 +224,7 @@ function ReportContent({ quote, items, rates, categoryOrder, sectionOrder }) {
             </tr>
           </tbody>
         </table>
-        <MarginPie reg={reg} quote={quote} fixedView="makeup" testId="print-margin-pie" />
+        <MarginPie reg={reg} quote={quote} costParts={directCostBreakdown(items, rates, quote.scope)} fixedView="makeup" testId="print-margin-pie" />
       </div>
 
       {reg.lines.length > 0 && (
