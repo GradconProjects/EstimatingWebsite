@@ -1725,6 +1725,7 @@ function ProjectEditor({ project, allProjects, rates: liveRates, setRates: setLi
               packageColour={pkg ? packageColour(quote, pkg) : undefined}
               stage={elementStage(item, items, quote)}
               onStage={(key) => setElementStage(item.id, key)}
+              sellBasis={quote}
             />
               ); })}
               </div>

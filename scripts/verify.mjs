@@ -6905,6 +6905,40 @@ check("The margin ladder is gone; the pie draws the margin register's own breakd
   assert.ok(!/settings-margin-steps/.test(shell), "Settings no longer asks for ladder rungs");
 });
 
+check("The element row shows its SELL rates (Boma for Grady, 6 Dec 2026): sell ÷ each measure entered in Project Geometry, beside the cost rate — a reading of computeElementSell, never a second pricing", () => {
+  const C = costingAll;
+  const rates = C.defaultRates();
+  const near = (x, y) => Math.abs(x - y) < 1e-6;
+  const base = { ...C.newElementItem(catalogAll.ELEMENT_TYPES.find((t) => t.category === "FOUNDATIONS")), label: "Piles - Bored Piers", tasks: [], labourAuto: false, qtys: { [rateKey("CONCRETE", "32 mpa", "m3")]: 12 }, measureNo: 36, measureLm: 0, measureM2: 205 };
+  const quote = { overheadPct: 0.08, contingencyPct: 0.05, marginPct: 0.25 };
+  const r = C.computeElementSellRates(base, rates, quote, "both");
+  const sell = C.computeElementSell(base, rates, quote, "both");
+  const cost = computeElementCost(base, rates, "both").total;
+  assert.ok(near(r.sell, sell.sell) && near(r.cost, cost) && near(r.margin, 0.25), "the element's own sell and margin");
+  assert.ok(near(r.sell, C.loadCost(cost, 0.08, 0.05) / 0.75), "cost with the on-costs added (overheads + contingency), margin on the sell price");
+  assert.deepEqual(r.rates.map((u) => u.unit), ["no.", "m²", "m³"], "the measures entered in Project Geometry, then the poured m³ — a blank measure is left out");
+  assert.deepEqual(r.rates.map((u) => u.qty), [36, 205, 12]);
+  r.rates.forEach((u) => { assert.ok(near(u.sellRate, r.sell / u.qty) && near(u.costRate, cost / u.qty)); });
+  assert.deepEqual(r.rates.map((u) => u.costRate), C.computeElementUnitRates(base, rates, "both").map((u) => u.rate), "the cost rate is the benchmark the row showed before");
+  // the element's own margin, and a package's, move the sell rate — the cost rate never
+  const pinned = C.computeElementSellRates({ ...base, marginPct: 0.4 }, rates, quote, "both");
+  assert.ok(near(pinned.rates[0].sellRate, C.loadCost(cost, 0.08, 0.05) / 0.6 / 36) && near(pinned.rates[0].costRate, r.rates[0].costRate));
+  const pk = C.computeElementSellRates({ ...base, packageId: "p1" }, rates, { ...quote, packages: [{ id: "p1", name: "Pool", marginPct: 0.1 }] }, "both");
+  assert.ok(near(pk.margin, 0.1) && near(pk.sell, C.loadCost(cost, 0.08, 0.05) / 0.9));
+  // a labour-only scope prices the row as the quote does
+  const lab = C.computeElementSellRates(base, rates, quote, "labour");
+  assert.ok(near(lab.sell, C.computeElementSell(base, rates, quote, "labour").sell));
+  // nothing priced: no sell, no rates; priced with no measure: a sell and no rates
+  assert.deepEqual(C.computeElementSellRates({ ...base, qtys: {} }, rates, quote, "both").rates, []);
+  assert.equal(C.computeElementSellRates({ ...base, qtys: {} }, rates, quote, "both").sell, 0);
+  // the wiring: the card takes the quote's margin basis from the editor and falls back to the cost panel without it
+  const ec = fs.readFileSync(new URL("../src/components/ElementCard.jsx", import.meta.url), "utf8");
+  assert.match(ec, /sellBasis \? computeElementSellRates\(item, rates, sellBasis, projectScope\) : null/);
+  assert.match(ec, /data-testid="element-sell-rate"/); assert.match(ec, /data-testid="element-cost-rate"/); assert.match(ec, /data-testid="element-sell"/);
+  assert.match(ec, /\)\) : unitRates\.length > 0 && \(/, "without the basis the row is the cost benchmark it was");
+  assert.match(fs.readFileSync(new URL("../src/App.jsx", import.meta.url), "utf8"), /sellBasis=\{quote\}/);
+});
+
 if (process.exitCode) {
   console.error("\nSome checks FAILED — see above.");
 } else {

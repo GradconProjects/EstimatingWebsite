@@ -1123,7 +1123,7 @@ other margins should be entered in a new row under the element rows". Rules:
    (sums, the fixed order, the piler's 8% on its slice, packages, Other,
    nothing priced) and the wiring; `test-margin-pie-soil.mjs` proves the card,
    the five slices, the legend, the hover, by element, the margin and markup
-   boxes moving the pie, ↺ and the print (39 checks with the spoil tick).
+   boxes moving the pie, ↺ and the print (44 checks with the row sell rates and the spoil tick).
    **The markup is typed too** (Grady, 1 Nov 2026: "i want
    the markup editable too"): the project rung's "= markup on cost" cell
    (`project-markup`), the register's overall markup box and every register
@@ -6246,6 +6246,24 @@ if Estimates gains an element type Quotes already has a match for.
   (`autoGeometry`: the calculator's own Quantity, with `geomCountNo` /
   `geomRunM` / `geomAreaM2` as typed overrides) and `geometryForLabel` sums
   all three by name onto a card; a combined card sums them too.
+- **The element row's side panel leads with the SELL** (Boma for Grady,
+  6 Dec 2026: "on the line items rows, grady want to see the sell rate for
+  each of the items and their measurements as entered in the geometry
+  section"): `computeElementSellRates(item, rates, quote, scope)` in
+  `costing.js` is the ONE reading — the element's sell from
+  `computeElementSell` (its own margins, the figure the Margin Register and
+  the tender carry) over the SAME measures `computeElementUnitRates` uses (the
+  No., lm and m² typed in Project Geometry, then the poured m³). `ElementCard`
+  takes the editor's quote as `sellBasis` and the panel (`element-rates`)
+  shows "Sell $… ex GST · N%" (`element-sell`), then per measure the sell
+  rate with its measurement (`element-sell-rate`, `data-unit`) and, small
+  under it, the same rate at direct cost (`element-cost-rate`); priced with
+  no measure it says to enter one in Project Geometry (`element-no-measure`).
+  **It was asked for as a trial and is ONE commit**: without the `sellBasis`
+  prop the card renders the cost benchmark panel exactly as before, so
+  removing that one prop in `App.jsx` (or reverting the commit) puts it back —
+  keep it that way until Boma confirms it stays. Verify-covered;
+  `test-margin-pie-soil.mjs` proves the panel on a row with a pinned sub quote.
 - Element cards can be put in any order at any time: the ▲ ▼ arrows on a
   card's header (`onMoveUp` / `onMoveDown` → `moveItem` in App.jsx) or
   dragging a header onto another card (`onReorder` → `reorderItems`, the

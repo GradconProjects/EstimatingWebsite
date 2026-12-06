@@ -1125,6 +1125,24 @@ export function computeElementUnitRates(item, rates, projectScope) {
 }
 
 /**
+ * The element row's SELL rates (Boma for Grady, 6 Dec 2026: "on the line items rows, grady want to see the sell rate
+ * for each of the items and their measurements as entered in the geometry section"). A READING, never a second
+ * pricing: the element's sell is `computeElementSell` (its own margins, on-costs loaded — the figure the Margin
+ * Register, the tender and the exports carry) and the measures are `computeElementUnitRates`' own — the No., lm and
+ * m² typed in Project Geometry, then the element's poured m³ — so the sell rate is sell ÷ the same measure the cost
+ * rate is cost ÷. Returns {cost, sell, margin, rates: [{unit, qty, costRate, sellRate}]}; an element with no cost has
+ * no sell and no rates.
+ */
+export function computeElementSellRates(item, rates, quote, projectScope) {
+  const s = computeElementSell(item, rates, quote, projectScope);
+  if (!(s.cost > 0)) return { cost: 0, sell: 0, margin: s.margin, rates: [] };
+  return {
+    cost: s.cost, sell: s.sell, margin: s.margin,
+    rates: computeElementUnitRates(item, rates, projectScope).map((u) => ({ unit: u.unit, qty: u.qty, costRate: u.rate, sellRate: s.sell / u.qty })),
+  };
+}
+
+/**
  * The same benchmark rates for the WHOLE project: every element's cost over
  * the project's total run, area and poured concrete. Same shape and same
  * fixed lm -> m² -> m³ order as computeElementUnitRates, so the Project

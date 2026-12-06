@@ -4,7 +4,7 @@ import { FULL_CATALOG, LABOUR_TEMPLATES, QUOTE_SCOPES, CREW_TASKS_VER } from "..
 import { userKey, markEntry, entryTone, ENTRY_KEY, isDone, donePatch, whenLabel } from "../lib/workTrail.js";
 import { signedInUser } from "../lib/quoteVersions.js";
 import { STAGE_COLOURS as stageColours, STAGE_OPTIONS as stageOptions } from "../lib/elementStages.js";
-import { uid, money, money2, isProvisional, soilAutoPatch, upgradeCrewTasks, computeElementCost, computeElementUnitRates, autoLabourQtys, labourQuantities, categoryAppliesTo, elementScope, categoryChargedUnder, scopeLabel, SCOPE_KEYS, typedQtyItem, confirmMetresPatch, lengthsToMetresPatch } from "../lib/costing.js";
+import { uid, money, money2, isProvisional, soilAutoPatch, upgradeCrewTasks, computeElementCost, computeElementUnitRates, computeElementSellRates, autoLabourQtys, labourQuantities, categoryAppliesTo, elementScope, categoryChargedUnder, scopeLabel, SCOPE_KEYS, typedQtyItem, confirmMetresPatch, lengthsToMetresPatch } from "../lib/costing.js";
 import { prefilledCells, applySteelMode, steelModeFor } from "../lib/handover.js";
 import { pdfToJpegPages } from "../lib/pdfToImages.js";
 import { markupSrc, markupDataURL } from "../lib/markupStore.js";
@@ -20,7 +20,7 @@ import AdditionalItems from "./AdditionalItems.jsx";
  * the quote's item order (the summary rail, the print report and the
  * export all follow it), the same order QuoteSummary's own drag edits.
  */
-export default function ElementCard({ item, rates, onChange, onRemove, onDuplicate, onLabourRateChange, onMaterialRateChange, onLibraryRateChange, onOpenLibrary, libraryNotes, onMoveUp, onMoveDown, onReorder, projectScope , handover, onPickFromDrive, rateChanges, onRfq, packages = [], onAssignPackage, packageColour , stage, onStage }) {
+export default function ElementCard({ item, rates, onChange, onRemove, onDuplicate, onLabourRateChange, onMaterialRateChange, onLibraryRateChange, onOpenLibrary, libraryNotes, onMoveUp, onMoveDown, onReorder, projectScope , handover, onPickFromDrive, rateChanges, onRfq, packages = [], onAssignPackage, packageColour , stage, onStage, sellBasis }) {
   // who is typing (lib/workTrail.js): every figure entered records the
   // signed-in account, so Grady's own entries read in his colour
   const me = userKey(signedInUser());
@@ -43,6 +43,8 @@ export default function ElementCard({ item, rates, onChange, onRemove, onDuplica
   // Benchmark rates for the panel beside this row — $/lm and $/m² over the
   // geometry measured in Estimates, $/m³ over this element's own concrete.
   const unitRates = useMemo(() => computeElementUnitRates(item, rates, projectScope), [item, rates, projectScope]);
+  // the row's SELL rates (lib/costing.js computeElementSellRates) — only when the editor hands the quote's margin basis
+  const sellRates = useMemo(() => (sellBasis ? computeElementSellRates(item, rates, sellBasis, projectScope) : null), [item, rates, sellBasis, projectScope]);
 
   const patch = (fn) => onChange(fn(item));
 
@@ -733,11 +735,40 @@ export default function ElementCard({ item, rates, onChange, onRemove, onDuplica
     {/* Folded, the panel stretches to the row's exact height so the two line
         up; expanded, it must NOT grow with the opened card — it stays at its
         own natural height beside the row's header. */}
-    {unitRates.length > 0 && (
+    {/* The row's rates (Boma for Grady, 6 Dec 2026): with `sellBasis` the panel leads with the element's SELL — its total,
+        then the sell rate per measure entered in Project Geometry — and keeps the cost rate small underneath. Without
+        it the panel is the cost benchmark it was. */}
+    {sellRates ? (sellRates.sell > 0 && (
+      <div
+        data-band="labour"
+        data-testid="element-rates"
+        className={`hidden md:flex w-60 flex-none rounded-xl border border-amber-900 bg-amber-900 shadow-sm flex-col justify-center gap-1 px-3 py-2 ${cardOpen ? "self-start" : "self-stretch"}`}
+        title="Sell rates: this element's SELL price (its cost with the project's overheads and contingency, at its own margins — the figure in the Margin Register) divided by each measure beside it. The No., lm and m² are the measurements entered in the Project Geometry table (auto-filled from the Estimates takeoff, editable there); the m³ is this element's own poured concrete. The small line under each is the same rate at direct cost."
+      >
+        <div className="font-mono tabular-nums whitespace-nowrap leading-4 text-[11px] text-amber-200" data-testid="element-sell">
+          <span className="font-sans uppercase tracking-wide text-[9px] text-amber-300">Sell </span>
+          <span className="font-bold text-orange-300">{money2(sellRates.sell)}</span>
+          <span className="text-[10px] text-amber-300"> ex GST · {Math.round(sellRates.margin * 1000) / 10}%</span>
+        </div>
+        {sellRates.rates.map((u) => (
+          <div key={u.unit} className="font-mono tabular-nums whitespace-nowrap leading-4" data-testid="element-sell-rate" data-unit={u.unit}>
+            <div>
+              <span className="text-[15px] font-bold text-orange-300">{money2(u.sellRate)}</span>
+              <span className="text-[11px] font-semibold text-amber-200"> /{u.unit}</span>
+              <span className="text-[10px] text-amber-300"> · {u.qty.toLocaleString("en-AU")} {u.unit}</span>
+            </div>
+            <div className="text-[10px] text-amber-300 opacity-80" data-testid="element-cost-rate">cost {money2(u.costRate)} /{u.unit}</div>
+          </div>
+        ))}
+        {sellRates.rates.length === 0 && (
+          <div className="text-[10px] leading-snug text-amber-300 whitespace-normal" data-testid="element-no-measure">No measure yet — enter its No., lm or m² in Project Geometry for a sell rate.</div>
+        )}
+      </div>
+    )) : unitRates.length > 0 && (
       <div
         data-band="labour"
         className={`hidden md:flex w-56 flex-none rounded-xl border border-amber-900 bg-amber-900 shadow-sm flex-col justify-center gap-1 px-3 py-2 ${cardOpen ? "self-start" : "self-stretch"}`}
-        title="Benchmark unit rates: this element's WHOLE cost (concrete + reinforcement + formwork + labour/plant + custom items) divided by each measure beside it. Lengths and areas come from the Project Geometry table below (auto-filled from the Estimates takeoff, editable there); the m³ is this element's own poured concrete volume."
+        title="Benchmark unit rates: this element's WHOLE cost (concrete + reinforcement + formwork + labour/plant + custom items) divided by each measure beside it. Lengths and areas come from the Project Geometry table below (auto-filled from the Estimates takeoff, editable there); the m³ is this element's own poured concrete."
       >
         {unitRates.map((u) => (
           <div key={u.unit} className="font-mono tabular-nums whitespace-nowrap leading-5">
