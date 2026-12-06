@@ -238,9 +238,18 @@
   .welcome-grid{ width:100%; display:grid; grid-template-columns:minmax(0,1fr); gap:0 28px; justify-content:center; align-items:start; }
   .welcome-main{ min-width:0; display:flex; flex-direction:column; align-items:center; }
   @media (min-width:1180px){
-    .welcome-grid{ grid-template-columns:minmax(0,var(--welcome-col)) 330px; }
+    .welcome-grid{ grid-template-columns:minmax(0,var(--welcome-col)) 360px; }
     .welcome-grid.no-news{ grid-template-columns:minmax(0,var(--welcome-col)); }
     .welcome-news{ margin-top:44px; }
+  }
+  /* Boma, 6 Dec 2026, on a wide screen: "make wider" (the updates rail) and "make a row" (the pick-up cards). From
+     1500 px the rail is 460 px and the welcome column takes the REST of the width, so the six pick-up cards sit in
+     ONE row; the greeting, the chips and Coming up keep their centred 880 px. */
+  @media (min-width:1500px){
+    .welcome-grid{ grid-template-columns:minmax(0,1fr) 460px; }
+    .welcome-grid.no-news{ grid-template-columns:minmax(0,1fr); }
+    .welcome-recent{ max-width:none; }
+    .welcome-recent .recent-grid{ grid-template-columns:none; grid-auto-flow:column; grid-auto-columns:minmax(0,300px); justify-content:center; }
   }
   .welcome-news{ width:100%; max-width:var(--welcome-col); margin:0 auto 36px; text-align:left; border:1px solid var(--line); border-radius:var(--radius); background:#fff; padding:14px 16px 12px; }
   .welcome-news .eyebrow{ display:inline-flex; align-items:center; gap:7px; font-size:11.5px; letter-spacing:.1em; text-transform:uppercase; color:var(--text); margin-bottom:6px; }
@@ -274,8 +283,11 @@
      landscape 4; tablet portrait and large phones 2; phones 1 (2 Oct 2026; 7 across since the AI
      Engine tile, 10 Oct 2026; 8 since the Register, 23 Oct 2026). minmax(0,1fr) stops a long word
      widening a column. */
-  .panel-grid{ display:grid; grid-template-columns:repeat(8, minmax(0,1fr)); gap:12px; max-width:1760px; }
-  @media (max-width:1599px){ .panel-grid{ grid-template-columns:repeat(4, minmax(0,1fr)); gap:16px; } }
+  /* Every tile in ONE row on a wide screen (Boma, 6 Dec 2026, on the ninth tile dropping to a line of its own:
+     "just a row"): --tiles is the number of tiles, so the next tile added is one number, not a second row. */
+  .panel-grid{ --tiles:9; display:grid; grid-template-columns:repeat(var(--tiles), minmax(0,1fr)); gap:12px; max-width:1900px; }
+  @media (max-width:1599px){ .panel-grid{ grid-template-columns:repeat(5, minmax(0,1fr)); gap:14px; } }
+  @media (max-width:1279px){ .panel-grid{ grid-template-columns:repeat(3, minmax(0,1fr)); gap:16px; } }
   @media (max-width:899px){ .panel-grid{ grid-template-columns:repeat(2, minmax(0,1fr)); } }
   @media (max-width:559px){ .panel-grid{ grid-template-columns:minmax(0,1fr); } }
 
@@ -363,7 +375,7 @@
   .recent-card .kind{ font-size:10.5px; letter-spacing:.09em; text-transform:uppercase; color:var(--muted-2); display:flex; justify-content:space-between; gap:8px; }
   .recent-card .kind b{ font-weight:600; color:var(--muted); letter-spacing:0; text-transform:none; }
   .recent-card h3{ font-size:15px; line-height:1.3; margin:2px 0 2px; }
-  .recent-card .when{ font-size:12px; color:var(--muted); }
+  .recent-card .when{ font-size:12px; color:var(--muted); margin-bottom:6px; }
   /* "Coming up": the open quotes whose deadline is today, overdue or within 7 days, and the last project worked on. */
   .welcome-upcoming{ margin:0 auto 28px; }
   .storage-badge{ display:inline-flex; align-items:center; gap:8px; margin:4px 0 10px; padding:6px 12px; border-radius:999px; border:1px solid var(--line); background:#fff; font:inherit; font-size:12px; color:var(--text); cursor:pointer; }
@@ -405,7 +417,7 @@
   .upcoming-last{ margin-top:10px; font-size:13px; color:var(--muted); text-align:center; }
   .upcoming-last b{ color:var(--text); font-weight:700; }
   .upcoming-last button{ background:none; border:0; padding:0; font:inherit; font-weight:700; color:var(--accent-ink); cursor:pointer; text-decoration:underline; }
-  .recent-card .open{ margin-top:6px; font-size:12px; font-weight:600; color:var(--accent-ink); background:var(--accent); border-radius:8px; padding:5px 10px; align-self:flex-start; }
+  .recent-card .open{ margin-top:auto; font-size:12px; font-weight:600; color:var(--accent-ink); background:var(--accent); border-radius:8px; padding:5px 10px; align-self:flex-start; }
   .welcome-empty{ font-size:13px; color:var(--muted); border:1px dashed var(--line); border-radius:var(--radius); padding:14px 16px; }
   /* Gradcon AI chat: a floating button after sign-in, a panel over whatever is open */
   .ai-fab{ position:fixed; right:18px; bottom:18px; z-index:60; border:0; border-radius:999px; padding:11px 16px; background:#6b3fd6; color:#fff; font:inherit; font-weight:700; font-size:13px; cursor:pointer; box-shadow:0 14px 30px -14px rgba(35,31,32,.6); }
@@ -791,9 +803,9 @@
           <path d="M14 39.5h20" stroke="#aab7c4" stroke-width="1.6" stroke-linecap="round"/>
         </svg>
       </span>
-      <h2>Cost per m²</h2>
+      <h2>Quick Quote</h2>
       <p>A quick budget for a slab without a takeoff — type the area, tick what it has, and get a rate per m² with a confidence grade, from Gradcon's own past slabs.</p>
-      <span class="cta">Open Cost per m² <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+      <span class="cta">Open Quick Quote <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
     </button>
   </div>
 
@@ -1149,7 +1161,7 @@
          them, no round-trip through the welcome screen. Mirrors the tiles. -->
     <nav class="app-menu" id="app-menu" aria-label="Sections">
       <button data-menu="quotes">Quotes</button>
-      <button data-menu="easy" class="menu-loud" title="A quick budget for a slab: type the area, tick what it has, get a rate per m² with a confidence grade">Cost per m²</button>
+      <button data-menu="easy" class="menu-loud" title="A quick budget for a slab: type the area, tick what it has, get a rate per m² with a confidence grade">Quick Quote</button>
       <button data-menu="estimates">Estimates</button>
       <button data-menu="rateslibrary">Rates Library</button>
       <button data-menu="costplanner">Cost Planner</button>

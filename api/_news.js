@@ -38,7 +38,10 @@ export function decodeEntities(s) {
   });
 }
 const unCdata = (s) => String(s == null ? "" : s).replace(/^\s*<!\[CDATA\[([\s\S]*?)\]\]>\s*$/, "$1");
-export const stripTags = (s) => decodeEntities(unCdata(s).replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
+// Tags are stripped, entities decoded, and tags stripped AGAIN: a Google News description is HTML that was itself
+// entity-encoded ("&lt;a href=…&gt;"), which a single pass left on the rail as raw markup (6 Dec 2026).
+const noTags = (s) => String(s).replace(/<[^>]+>/g, " ");
+export const stripTags = (s) => noTags(decodeEntities(noTags(unCdata(s)))).replace(/\s+/g, " ").trim();
 const tag = (block, name) => { const m = new RegExp("<" + name + "(?:\\s[^>]*)?>([\\s\\S]*?)</" + name + ">", "i").exec(block); return m ? m[1] : ""; };
 const attr = (block, name, a) => { const m = new RegExp("<" + name + "\\s[^>]*?" + a + "=[\"']([^\"']+)[\"']", "i").exec(block); return m ? m[1] : ""; };
 
@@ -55,7 +58,9 @@ export function parseFeed(xml) {
     const when = stripTags(tag(b, "pubDate")) || stripTags(tag(b, "updated")) || stripTags(tag(b, "published")) || stripTags(tag(b, "dc:date"));
     const d = when ? new Date(when) : null;
     const snippet = stripTags(tag(b, "description") || tag(b, "summary") || tag(b, "content")).slice(0, 220);
-    return { title, outlet, link, at: d && !Number.isNaN(d.getTime()) ? d.toISOString() : null, snippet: snippet && snippet !== title ? snippet : "" };
+    // a description that only repeats the headline (Google News: the linked title and the outlet) is not a snippet
+    const repeats = snippet && title && snippet.toLowerCase().startsWith(title.toLowerCase().slice(0, 60));
+    return { title, outlet, link, at: d && !Number.isNaN(d.getTime()) ? d.toISOString() : null, snippet: snippet && !repeats ? snippet : "" };
   }).filter((it) => it.title && it.link);
 }
 

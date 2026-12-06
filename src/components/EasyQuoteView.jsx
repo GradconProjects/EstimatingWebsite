@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { Calculator, ChevronDown, ChevronRight, RefreshCw, Loader2 } from "lucide-react";
-import { money, getDefaultMargin, getGstRate } from "../lib/costing.js";
-import { EASY_GROUPS, EASY_TICKS, EASY_GRADE_RULES, easyQuote, recipeRows } from "../lib/easyQuote.js";
+import { Calculator, ChevronDown, ChevronRight, RefreshCw, Loader2, Save, Printer, FilePlus2 } from "lucide-react";
+import { money, getDefaultMargin, getGstRate, uid } from "../lib/costing.js";
+import { EASY_GROUPS, EASY_TICKS, EASY_GRADE_RULES, easyQuote, recipeRows, budgetTitle, budgetRecord, saveBudgetPatch, dropBudgetPatch, easyProjectQuote } from "../lib/easyQuote.js";
 import { loadEasyData } from "../lib/easyQuoteData.js";
 import { PctInput } from "./atoms.jsx";
 import { Pie, PIE_COLOURS } from "./MarginPie.jsx";
@@ -21,6 +21,37 @@ const pct1 = (f) => `${Math.round((Number(f) || 0) * 1000) / 10}%`;
 
 function GradeChip({ grade, testId }) {
   return <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wide ${GRADE_STYLE[grade] || "bg-neutral-300 text-neutral-800"}`} data-testid={testId} data-grade={grade}>{grade} confidence</span>;
+}
+
+/**
+ * The three confidence levels side by side, the one this figure earned lit (Boma, 6 Dec 2026: "show the different
+ * confidence levels") — so a grade is read against the other two, and what each takes is on the screen.
+ */
+const LEVEL_TONE = { High: "border-emerald-500 bg-emerald-50", Medium: "border-amber-500 bg-amber-50", Low: "border-rose-500 bg-rose-50" };
+const LEVEL_DOT = { High: "bg-emerald-500", Medium: "bg-amber-500", Low: "bg-rose-500" };
+function GradeLevels({ grade }) {
+  const R = EASY_GRADE_RULES, pc = (f) => Math.round(f * 100);
+  const levels = [
+    { key: "High", says: `${R.high.slabs}+ similar past slabs, ${R.high.priced}+ priced at this size, within ${pc(R.high.within)}% of them` },
+    { key: "Medium", says: `${R.medium.slabs}+ similar past slabs, ${R.medium.priced}+ priced at this size, within ${pc(R.medium.within)}%` },
+    { key: "Low", says: "few slabs like it, or the figure and past prices disagree" },
+  ];
+  return (
+    <div className="mt-3 grid grid-cols-3 gap-2" data-testid="easy-levels" role="list" aria-label="Confidence levels">
+      {levels.map((l) => {
+        const on = l.key === grade;
+        return (
+          <div key={l.key} role="listitem" data-testid="easy-level" data-level={l.key} data-on={on ? "true" : "false"}
+            className={`rounded-lg border px-2.5 py-1.5 ${on ? `${LEVEL_TONE[l.key]} border-2` : "border-neutral-200 bg-white opacity-60"}`}>
+            <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-neutral-800">
+              <span className={`inline-block w-2 h-2 rounded-full ${LEVEL_DOT[l.key]}`} />{l.key}{on ? <span className="ml-auto text-[10px] font-semibold normal-case tracking-normal text-neutral-600">this figure</span> : null}
+            </div>
+            <div className="mt-0.5 text-[11px] leading-snug text-neutral-600">{l.says}</div>
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
 function MiniPie({ title, slices, colours, total, k, testId, pie }) {
@@ -46,7 +77,58 @@ function MiniPie({ title, slices, colours, total, k, testId, pie }) {
   );
 }
 
-export default function EasyQuoteView({ projects = [], rates }) {
+const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const dayWords = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString("en-AU", { day: "numeric", month: "short", year: "numeric" }); };
+
+/**
+ * The printed budget (shown only under @media print): what a client is handed — the SELL figures, what is allowed for
+ * and what is not. Never the direct cost, the margin or the grade's reason (which quotes past direct costs).
+ */
+function EasyPrint({ name, at, k, gst, me }) {
+  if (!at || !at.ok) return null;
+  const gstRate = getGstRate();
+  return (
+    <div className="hidden print:block text-neutral-900 text-[12px] leading-relaxed p-2" data-testid="easy-print">
+      <div className="flex items-end justify-between border-b-2 border-neutral-900 pb-2 mb-4">
+        <div>
+          <div className="text-[10px] uppercase tracking-widest text-neutral-500">Gradcon Concrete Constructions</div>
+          <div className="text-2xl font-bold">Budget estimate</div>
+        </div>
+        <div className="text-right text-[11px] text-neutral-600">{dayWords(new Date().toISOString())}</div>
+      </div>
+      {name ? <div className="text-lg font-semibold mb-1" data-testid="easy-print-name">{name}</div> : null}
+      <div className="mb-4" data-testid="easy-print-slab">{budgetTitle(at)}</div>
+      <table className="w-full mb-4">
+        <tbody>
+          <tr className="border-t border-neutral-300"><td className="py-1.5">Budget rate</td><td className="py-1.5 text-right font-mono tabular-nums font-bold text-base" data-testid="easy-print-rate">{money(at.sellPerM2)} /m² ex GST</td></tr>
+          <tr className="border-t border-neutral-300"><td className="py-1.5">Budget total (ex GST)</td><td className="py-1.5 text-right font-mono tabular-nums font-bold" data-testid="easy-print-total">{money(at.sell)}</td></tr>
+          <tr className="border-t border-neutral-300"><td className="py-1.5">GST</td><td className="py-1.5 text-right font-mono tabular-nums">{money(at.sell * gstRate)}</td></tr>
+          <tr className="border-t border-neutral-300"><td className="py-1.5 font-semibold">Budget total (inc GST)</td><td className="py-1.5 text-right font-mono tabular-nums font-bold">{money(at.sell * (1 + gstRate))}</td></tr>
+          <tr className="border-t border-b border-neutral-300"><td className="py-1.5">Likely range</td><td className="py-1.5 text-right font-mono tabular-nums">{money(at.lowSellPerM2)} – {money(at.highSellPerM2)} /m² ex GST</td></tr>
+        </tbody>
+      </table>
+      <div className="font-semibold mb-1">Allowed for, per m² of slab</div>
+      <table className="w-full mb-4"><tbody>{recipeRows(at.recipe).map((r) => <tr key={r.label} className="border-t border-neutral-200"><td className="py-0.5">{r.label}</td><td className="py-0.5 text-right font-mono tabular-nums">{r.value}</td></tr>)}<tr className="border-t border-neutral-200"><td className="py-0.5">Labour and plant to place and finish</td><td className="py-0.5 text-right">included</td></tr></tbody></table>
+      <div className="font-semibold mb-1">Not included</div>
+      <ul className="list-disc pl-5 mb-4">
+        <li>Base course / crushed rock under the slab, and insulation.</li>
+        <li>Footings, piers, walls and columns.</li>
+        <li>Special finishes (exposed aggregate, polished, coloured) and sealers.</li>
+        <li>Difficult access, rock, dewatering, traffic management and permits.</li>
+      </ul>
+      <p className="text-neutral-700">This is a budget figure worked up from similar past slabs and current rates. It is not a tender price: a firm quotation follows a takeoff from the drawings.</p>
+      {me ? <p className="mt-3 text-[11px] text-neutral-500">Prepared by {me} · Gradcon Concrete Constructions</p> : null}
+    </div>
+  );
+}
+
+export default function EasyQuoteView({ projects = [], rates, budgets = [], setBudgets, onCreateQuote, defaultStatus, me = null }) {
+  const [name, setName] = useState("");
+  const [currentId, setCurrentId] = useState(null); // the saved budget on screen, if it was opened or saved
+  const [note, setNote] = useState(null);           // one line under the buttons: what just happened
+  const [confirmQuote, setConfirmQuote] = useState(false);
+  const [confirmDrop, setConfirmDrop] = useState(null);
+  const [busy, setBusy] = useState(false);
   const [group, setGroup] = useState("ground");
   const [areaText, setAreaText] = useState("20");
   const [ticks, setTicks] = useState({});
@@ -74,6 +156,38 @@ export default function EasyQuoteView({ projects = [], rates }) {
   const card = (result && result.card) || [];
   const cardMax = Math.max(1, ...card.filter((c) => c.ok).map((c) => c.sellPerM2));
   const nearest = card.filter((c) => c.ok).slice().sort((a, b) => Math.abs(Math.log(a.size / Math.max(area, 0.01))) - Math.abs(Math.log(b.size / Math.max(area, 0.01))))[0];
+  // ---- save, print, turn into a full quote ----
+  const saved = Array.isArray(budgets) ? budgets : [];
+  const current = saved.find((b) => b && b.id === currentId) || null;
+  const save = (asNew) => {
+    if (!at || !at.ok || !setBudgets) return null;
+    if (!name.trim()) { setNote({ kind: "warn", text: "Give it a name first — the project or address it is for." }); return null; }
+    const id = !asNew && currentId ? currentId : uid();
+    const rec = budgetRecord({ name, group, area, ticks }, at, { id, by: me, now: new Date().toISOString(), marginPct: margin === undefined ? null : margin, quoteProjectId: !asNew && current ? current.quoteProjectId || null : null });
+    setBudgets((list) => saveBudgetPatch(list, rec));
+    setCurrentId(id);
+    setNote({ kind: "ok", text: !asNew && currentId ? `Saved — "${rec.name}" updated.` : `Saved as "${rec.name}".` });
+    return rec;
+  };
+  const openBudget = (b) => {
+    setName(b.name || ""); setGroup(b.group === "suspended" ? "suspended" : "ground"); setAreaText(String(b.area || "")); setTicks(b.ticks || {});
+    setMargin(b.marginPct === null || b.marginPct === undefined ? undefined : b.marginPct); setCurrentId(b.id); setConfirmQuote(false);
+    setNote({ kind: "ok", text: `Opened "${b.name}" — worked out again at today's rates${b.figures ? `; it was saved at ${money(b.figures.sellPerM2)} /m² on ${dayWords(b.savedAt)}` : ""}.` });
+    setOpen(null);
+  };
+  const dropBudget = (id) => { if (setBudgets) setBudgets((list) => dropBudgetPatch(list, id)); if (currentId === id) setCurrentId(null); setConfirmDrop(null); };
+  const print = () => { setNote(null); setTimeout(() => window.print(), 50); };
+  const makeQuote = async () => {
+    if (!at || !at.ok || !onCreateQuote || busy) return;
+    setBusy(true);
+    const rec = name.trim() ? save(false) : null; // a named budget is saved with the quote it became
+    const quote = easyProjectQuote(at, { name, status: defaultStatus, by: me, today: localDay(), now: new Date().toISOString(), budgetId: rec ? rec.id : null });
+    const res = await onCreateQuote(quote);
+    setBusy(false); setConfirmQuote(false);
+    if (!res || !res.ok) { setNote({ kind: "warn", text: (res && res.error) || "The quote could not be made." }); return; }
+    if (rec && setBudgets) setBudgets((list) => saveBudgetPatch(list, { ...rec, quoteProjectId: res.id }));
+  };
+
   const pill = (on) => `px-3 py-1.5 text-sm font-semibold transition-colors ${on ? "bg-blue-950 text-white" : "bg-white text-neutral-700 hover:bg-neutral-50"}`;
   const small = (on) => `px-2 py-0.5 ${on ? "bg-neutral-800 text-white" : "bg-white text-neutral-600 hover:bg-neutral-50"}`;
   const fold = (key, label) => (
@@ -83,13 +197,16 @@ export default function EasyQuoteView({ projects = [], rates }) {
     </button>
   );
 
+  const act = "inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-bold transition-colors disabled:opacity-50";
   return (
-    <div className="max-w-[1500px] mx-auto px-4 py-5 space-y-4" data-testid="easy-quote">
+    <>
+    <EasyPrint name={name.trim()} at={at} k={k} gst={gst} me={me} />
+    <div className="print:hidden max-w-[1500px] mx-auto px-4 py-5 space-y-4" data-testid="easy-quote">
       {/* title */}
       <div className="flex items-end justify-between gap-3 flex-wrap">
         <div>
-          <h1 className="flex items-center gap-2 text-2xl font-bold text-neutral-900"><Calculator size={22} className="text-orange-600" /> Cost per m²</h1>
-          <p className="text-[13px] text-neutral-500">A quick budget for a slab — from Gradcon's own past slabs and today's rates. <b className="text-neutral-700">A budget figure, not a tender price.</b></p>
+          <h1 className="flex items-center gap-2 text-2xl font-bold text-neutral-900"><Calculator size={22} className="text-orange-600" /> Quick Quote</h1>
+          <p className="text-[13px] text-neutral-500">Cost per m² for a slab — from Gradcon's own past slabs and today's rates. <b className="text-neutral-700">A budget figure, not a tender price.</b></p>
         </div>
         <div className="flex items-center gap-2">
           <span className="inline-flex rounded border border-neutral-300 overflow-hidden text-[12px]">
@@ -109,7 +226,7 @@ export default function EasyQuoteView({ projects = [], rates }) {
           </span>
         </div>
         <div>
-          <div className="text-[10px] font-semibold uppercase tracking-widest text-neutral-500 mb-1">Area</div>
+          <div className="text-[10px] font-semibold uppercase tracking-widest text-neutral-500 mb-1">Slab area <span className="normal-case tracking-normal font-normal text-neutral-400">(m², not m³)</span></div>
           <div className="flex items-baseline gap-1.5">
             <input type="number" min="0" step="any" value={areaText} onChange={(e) => setAreaText(e.target.value)} aria-label="Slab area in square metres" data-testid="easy-area"
               className="w-28 rounded-lg border border-neutral-300 px-3 py-1.5 text-right font-mono tabular-nums text-lg font-bold text-neutral-900 focus:outline-none focus:border-orange-500" />
@@ -157,6 +274,7 @@ export default function EasyQuoteView({ projects = [], rates }) {
                     <div className="text-[10px] font-semibold uppercase tracking-widest text-neutral-500">Sell rate ({gstWord})</div>
                     <div className="font-mono tabular-nums text-5xl font-bold text-orange-600 leading-none" data-testid="easy-rate">{money(at.sellPerM2 * k)}<span className="text-xl text-neutral-500 font-semibold"> /m²</span></div>
                     <div className="mt-1 text-[12px] text-neutral-500" data-testid="easy-range">likely between <b className="text-neutral-700">{money(at.lowSellPerM2 * k)}</b> and <b className="text-neutral-700">{money(at.highSellPerM2 * k)}</b> /m²</div>
+                    <div className="mt-0.5 text-[12px] text-neutral-500" data-testid="easy-concrete" title="The area is m² of slab. This is the concrete that area allows for, beams and thickenings included — not a figure you type.">allows for <b className="text-neutral-700">{(Math.round(at.recipe.per.concM3 * at.area * 10) / 10).toLocaleString("en-AU")} m³</b> of N{at.recipe.grade} concrete · {Math.round(at.recipe.per.concM3 * 1000)} mm average over {at.area.toLocaleString("en-AU")} m²</div>
                   </div>
                   <div className="text-right">
                     <div className="text-[10px] font-semibold uppercase tracking-widest text-neutral-500">Total sell ({gstWord})</div>
@@ -165,6 +283,7 @@ export default function EasyQuoteView({ projects = [], rates }) {
                   </div>
                 </div>
                 <div className="mt-3 text-[12px] text-neutral-600 leading-snug" data-testid="easy-reason">{at.reason}</div>
+                <GradeLevels grade={at.grade} />
                 <div className="mt-4 pt-3 border-t border-neutral-100 grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <MiniPie title="Direct cost" pie="cost" testId="easy-pie-cost" total={at.cost} k={k} colours={COST_COLOUR}
                     slices={[{ key: "materials", label: "Materials & supplies", value: at.materials }, { key: "labour", label: "Labour & plant", value: at.labour }].filter((s) => s.value > 0.005)} />
@@ -212,13 +331,63 @@ export default function EasyQuoteView({ projects = [], rates }) {
             </div>
           </div>
 
+          {/* keep it: save, print, or turn it into a full quote */}
+          <div className="rounded-xl border border-neutral-200 bg-white shadow-sm px-4 py-3" data-testid="easy-actions">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <label className="flex-1 min-w-[16rem] flex items-center gap-2">
+                <span className="text-[10px] font-semibold uppercase tracking-widest text-neutral-500 flex-none">For</span>
+                <input type="text" value={name} onChange={(e) => { setName(e.target.value); setNote(null); }} placeholder="Project or address — to save it, print it or make the quote" aria-label="What the budget is for" data-testid="easy-name"
+                  className="flex-1 min-w-0 rounded-lg border border-neutral-300 px-3 py-2 text-sm text-neutral-900 focus:outline-none focus:border-orange-500" />
+              </label>
+              <button type="button" onClick={() => save(false)} className={`${act} bg-blue-950 text-white hover:bg-blue-900`} data-testid="easy-save" title={current ? "Save over the budget that is open" : "Keep this budget in the saved list"}><Save size={15} /> {current ? "Save changes" : "Save budget"}</button>
+              {current && <button type="button" onClick={() => save(true)} className="text-[12px] text-neutral-500 underline hover:text-neutral-800" data-testid="easy-save-new">save as new</button>}
+              <button type="button" onClick={print} className={`${act} bg-white text-neutral-800 border border-neutral-300 hover:bg-neutral-50`} data-testid="easy-print-button" title="A one-page budget for the client: the sell figures, what is allowed for and what is not — never the cost or the margin"><Printer size={15} /> Print budget</button>
+              {!confirmQuote
+                ? <button type="button" onClick={() => { setConfirmQuote(true); setNote(null); }} disabled={!onCreateQuote} className={`${act} bg-orange-600 text-white hover:bg-orange-700`} data-testid="easy-make-quote" title="Makes a project in Quotes with this slab as a real element, priced exactly as here, for you to refine"><FilePlus2 size={15} /> Turn into a full quote</button>
+                : <span className="inline-flex items-center gap-2" data-testid="easy-make-quote-confirm-row">
+                    <button type="button" onClick={makeQuote} disabled={busy} className={`${act} bg-orange-600 text-white hover:bg-orange-700`} data-testid="easy-make-quote-confirm">{busy ? <Loader2 size={15} className="animate-spin" /> : <FilePlus2 size={15} />} Make the quote{name.trim() ? ` for ${name.trim()}` : ""}</button>
+                    <button type="button" onClick={() => setConfirmQuote(false)} className="text-[12px] text-neutral-500 underline hover:text-neutral-800">cancel</button>
+                  </span>}
+            </div>
+            {note && <div className={`mt-2 text-[12px] ${note.kind === "warn" ? "text-rose-700" : "text-emerald-700"}`} data-testid="easy-note" data-kind={note.kind}>{note.text}</div>}
+            {confirmQuote && <div className="mt-2 text-[12px] text-neutral-500" data-testid="easy-make-quote-says">A new project opens in Quotes with this slab as one element at {money(at.sell)} sell ({money(at.cost)} direct). Its quantities are the typical past slab — replace them from the drawings.</div>}
+          </div>
+
           {/* everything else is folded away */}
           <div className="flex flex-wrap gap-2" data-testid="easy-folds">
+            {fold("saved", `Saved budgets (${saved.length})`)}
             {fold("recipe", "What's in a m²")}
             {fold("slabs", `Similar past slabs (${at.matches.length})`)}
             {fold("grade", "How the confidence is graded")}
             {fold("excluded", "Not included")}
           </div>
+          {open === "saved" && (
+            <div className="rounded-xl border border-neutral-200 bg-white px-4 py-3 text-[13px] overflow-x-auto" data-testid="easy-panel-saved">
+              {saved.length === 0 ? <p className="text-neutral-500">Nothing saved yet. Name a budget and press Save budget.</p> : (
+                <table className="w-full">
+                  <thead><tr className="text-[10px] uppercase tracking-widest text-neutral-500"><th className="text-left font-semibold pb-1">For</th><th className="text-left font-semibold pb-1">Slab</th><th className="text-right font-semibold pb-1">Rate per m²</th><th className="text-right font-semibold pb-1">Total</th><th className="text-left font-semibold pb-1 pl-4">Confidence</th><th className="text-left font-semibold pb-1 pl-4">Saved</th><th /></tr></thead>
+                  <tbody>
+                    {saved.map((b) => (
+                      <tr key={b.id} className={`border-t border-neutral-100 ${b.id === currentId ? "bg-orange-50" : ""}`} data-testid="easy-saved-row" data-id={b.id}>
+                        <td className="py-1.5 font-semibold text-neutral-900">{b.name || "—"}{b.quoteProjectId ? <span className="ml-2 text-[10px] font-bold uppercase tracking-wide text-emerald-700" data-testid="easy-saved-quoted">quote made</span> : null}</td>
+                        <td className="py-1.5 text-neutral-600">{budgetTitle(b)}</td>
+                        <td className="py-1.5 text-right font-mono tabular-nums">{b.figures ? money(b.figures.sellPerM2) : "—"}</td>
+                        <td className="py-1.5 text-right font-mono tabular-nums">{b.figures ? money(b.figures.sell) : "—"}</td>
+                        <td className="py-1.5 pl-4 text-neutral-700">{b.figures ? b.figures.grade : ""}</td>
+                        <td className="py-1.5 pl-4 text-neutral-500 whitespace-nowrap">{dayWords(b.savedAt)}{b.savedBy ? ` · ${b.savedBy}` : ""}</td>
+                        <td className="py-1.5 pl-4 text-right whitespace-nowrap">
+                          <button type="button" onClick={() => openBudget(b)} className="px-2 py-0.5 rounded border border-neutral-300 text-[12px] font-semibold hover:bg-neutral-50" data-testid="easy-saved-open">Open</button>
+                          {confirmDrop === b.id
+                            ? <button type="button" onClick={() => dropBudget(b.id)} className="ml-2 px-2 py-0.5 rounded bg-rose-600 text-white text-[12px] font-semibold" data-testid="easy-saved-delete-confirm">Delete it</button>
+                            : <button type="button" onClick={() => setConfirmDrop(b.id)} className="ml-2 text-[12px] text-neutral-400 hover:text-rose-600" data-testid="easy-saved-delete">delete</button>}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          )}
           {open === "recipe" && (
             <div className="rounded-xl border border-neutral-200 bg-white px-4 py-3 text-[13px]" data-testid="easy-panel-recipe">
               <p className="text-neutral-500 mb-2">The typical slab among the {at.matches.length} similar past slabs, per m² of slab. These quantities × your area are priced at today's rates through the same costing as a full quote.</p>
@@ -272,5 +441,6 @@ export default function EasyQuoteView({ projects = [], rates }) {
         </>
       )}
     </div>
+    </>
   );
 }

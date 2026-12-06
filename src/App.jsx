@@ -18,6 +18,7 @@ import { needsAddressReview, requestProjectNames, autoApplies, applyNamePatch, k
 import { preferredProvider } from "./lib/tenderWording.js";
 import { marginContext, requestMarginAdvice, pastMarginsFrom } from "./lib/marginAdvice.js";
 import EasyQuoteView from "./components/EasyQuoteView.jsx";
+import { EASY_BUDGETS_KEY } from "./lib/easyQuote.js";
 import { smsSummary, emailSummary, portalLink, notifyStatus, mailSendStatus, requestSms, requestEmail, notifyRecord, notifyPatch, GRADY_EMAIL } from "./lib/notifyGrady.js";
 import MarginRegister from "./components/MarginRegister.jsx";
 import { resolveTheme, applyTheme } from "./lib/quoteTheme.js";
@@ -171,6 +172,8 @@ export default function App() {
   const [projects, setProjects, projectsStatus, saveProjectsNow] = useStoredState(PROJECTS_INDEX_KEY, [], { cacheFirst: true });
   const initialRates = useMemo(() => defaultRates(), []);
   const [rates, setRates, ratesStatus] = useStoredState("gradcon-rates", initialRates, { cacheFirst: true });
+  // the saved Cost per m² budgets — one shared, id-keyed list (lib/easyQuote.js)
+  const [easyBudgets, setEasyBudgets] = useStoredState(EASY_BUDGETS_KEY, []);
   const settled = (status) => status !== "loading" && status !== "syncing";
   const [initialView] = useState(takeInitialView);
   useEffect(() => {
@@ -579,6 +582,18 @@ export default function App() {
     return { ok: true, id: entry.id, name: made.name, repriced: made.repriced, prefillOff: made.prefillOff, from: made.quote.copiedFrom.name };
   };
 
+  // A Cost per m² budget turned into a full quote (lib/easyQuote.js easyProjectQuote): the row is written FIRST and
+  // the list entry added only when it landed, as for a duplicate; then the project is opened.
+  const createFromEasy = async (quote) => {
+    if (!quote) return { ok: false, error: "There is no budget to turn into a quote." };
+    const entry = newProjectEntry();
+    const landed = await writeQuoteChecked(entry.storageKey, quote);
+    if (!landed) return { ok: false, error: "The quote could not be saved, so no project was added. Try again in a moment." };
+    setProjects((ps) => [...ps, entry]);
+    setActiveId(entry.id);
+    return { ok: true, id: entry.id };
+  };
+
   // Dashboard.jsx gates this behind its own two-click confirm UI (not a
   // native confirm() dialog — those can be silently blocked in a
   // sandboxed/embedded iframe, see its comment) before ever calling this.
@@ -597,7 +612,7 @@ export default function App() {
   if (!activeProject) {
     return (
       <div className="min-h-screen bg-neutral-100 text-neutral-900 font-sans">
-        <div className="sticky top-0 z-30 bg-blue-950 text-white shadow-md">
+        <div className="print:hidden sticky top-0 z-30 bg-blue-950 text-white shadow-md">
           <div className="max-w-[1900px] mx-auto px-4 py-2.5 flex items-center justify-between">
             <div className="text-[10px] uppercase tracking-widest text-blue-300 font-semibold">
               Gradcon Concrete Constructions
@@ -623,7 +638,7 @@ export default function App() {
             {[
               { key: "dashboard", label: "Dashboard", Icon: LayoutDashboard },
               // the easy quote (lib/easyQuote.js) — its own tab, ringed so it is seen (Boma, 6 Dec 2026: "a seperate tab and conspicious")
-              { key: "easy", label: "Cost per m²", Icon: Calculator, loud: true },
+              { key: "easy", label: "Quick Quote", Icon: Calculator, loud: true },
               { key: "planner", label: "Project Management", Icon: Radar },
               { key: "folder", label: "Gradcon Cloud Storage", Icon: FolderOpen },
             ].map(({ key, label, Icon, loud }) => (
@@ -645,7 +660,7 @@ export default function App() {
         {view === "dashboard" && (
           <Dashboard projects={projects} rates={rates} rateChanges={rateChanges} onOpen={setActiveId} onCreate={createProject} onDelete={deleteProject} onDuplicate={duplicateProject} onImportFile={importQuoteFile} onPrune={pruneProjects} onRestore={restoreProject} />
         )}
-        {view === "easy" && <EasyQuoteView projects={projects} rates={rates} />}
+        {view === "easy" && <EasyQuoteView projects={projects} rates={rates} budgets={easyBudgets} setBudgets={setEasyBudgets} onCreateQuote={createFromEasy} defaultStatus={prefStatus()} me={workUser(portalUser())} />}
         {view === "planner" && <PlannerView projects={projects} onOpen={setActiveId} />}
         {view === "folder" && (
           <CloudStorageView>
@@ -1643,6 +1658,7 @@ function ProjectEditor({ project, allProjects, rates: liveRates, setRates: setLi
           )}
           <ImportFlagsBanner
             flags={quote.importFlags}
+            title={quote.easyBudget ? "Made from a Quick Quote budget — check these before you price it" : undefined}
             onDismiss={() => setQuote((q) => ({ ...q, importFlags: undefined }))}
           />
           <HandoverBanner

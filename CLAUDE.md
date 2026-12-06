@@ -2490,6 +2490,24 @@ outlet — `outletName` turns a URL into its host — the day and a two-line
 snippet). `test-welcome-layout.mjs` proves the marquee, the slot, the rail
 beside / below and the filter on a mocked `/api/industry-news`.
 
+**The tiles, the pick-up cards and the updates rail on a wide screen** (Boma,
+6 Dec 2026, on the ninth tile dropping to a line of its own, the six pick-up
+cards in two rows and the rail: "just a row", "make a row", "make wider"):
+`.panel-grid` is `repeat(var(--tiles), …)` with `--tiles:9` — every tile in
+ONE row from 1600 px (five and four to 1280, three by three to 900, then two,
+then one); a tile added later is that one number (`verify.mjs` counts the
+`panel-btn`s against it). From 1500 px `.welcome-grid` is `minmax(0,1fr)
+460px`: the Industry updates rail is 460 px (360 px from 1180 px, where it was
+330) and the welcome column takes the rest, `.welcome-recent` drops its
+880 px cap and its grid is one row (`grid-auto-flow:column`, a card at most
+300 px, centred); the greeting, the chips and Coming up keep their centred
+`--welcome-col`. The cards' "Open" button sits at the card's foot
+(`margin-top:auto`) so a row of them lines up. **A snippet never shows raw
+markup**: `stripTags` in `api/_news.js` strips, decodes and strips again (a
+Google News description is entity-encoded HTML) and a description that only
+repeats the headline is no snippet. `test-dash-rows.mjs` measures 2400, 1720,
+1366, 1000 and 420 px (13 checks).
+
 **Weather at the top of the dashboard** (Grady, 22 Oct 2026: "show weather
 and temperature on the top of the dashboard upon loggin in"): `paintWeather`
 in the shell (run by `renderWelcome` and on every Settings save) reads
@@ -3821,7 +3839,7 @@ was missing was a reader. Rules:
 the diff, the drift, the takeoff diff, the history, every tool on a mock
 cloud and the tool loop through `runChat`.
 
-## Cost per m² — the easy quote (its own tab)
+## Quick Quote — cost per m² (its own tab)
 
 Boma for Grady, 6 Dec 2026: "i want to add a cost per sqm tab … rather than run a
 full estimate, Grady can just at the field input area or other options and tick
@@ -3921,23 +3939,89 @@ Rules:
    from), Similar past slabs (the list it used), How the confidence is graded,
    Not included. The screen draws the library and prices nothing itself
    (`verify.mjs` pins it).
-9. **Read-only.** `lib/easyQuoteData.js` `loadEasyData(projects, liveRates)`
+9. **The READINGS are read-only.** `lib/easyQuoteData.js` `loadEasyData(projects, liveRates)`
    reads every live takeoff (`readAllTakeoffs` in `estimatesRead.js` — the
    index, then the rows four at a time, cloud then this browser; never one
    select of them all) and the drawing-free quote summaries
-   (`readQuoteSummariesDetailed`). Nothing is written: no project is made, no
+   (`readQuoteSummariesDetailed`). Working a figure out writes nothing: no
    takeoff, quote or rate is touched (`verify.mjs` pins the absence of every
-   writer). Refresh reads again.
-10. **Not built (stage two / later)**: the standalone app; saving or printing a
-    budget; "turn into a full quote" (the easy element is a real element, so it
-    is one step away); footings, piers, walls; base course; site conditions.
+   writer in the two library files). Refresh reads again. Only the three
+   buttons of rule 12 write, each on a press.
+10. **It is called Quick Quote** (Boma, 6 Dec 2026: "change the name too to
+    Quick Quote") on the Quotes tab, the screen's heading, the portal's top
+    navigation and tile 09; the keys stay `easy` (view, menu key, test ids,
+    `lib/easyQuote.js`). **It is priced on standard products** (same day:
+    "concrete should be N32 and steel should be N16"): `EASY_GRADE` = 32 and
+    `EASY_BAR` = "N16" — the past slabs give the QUANTITIES (m³, kg), whatever
+    grade or bar they used; `recipeFrom` answers `grade: 32, bar: "N16"`,
+    `easyElement` lays the concrete on "32 mpa" and the bar kg on PROCESSED
+    BAR "N16" by that row's kg/m. Mesh and trench mesh are still the product
+    most similar slabs used. **The area is m² of slab, never m³** (same day,
+    208 typed as an area and read as 208 m³ of concrete): the box is labelled
+    "Slab area (m², not m³)" and the card states the concrete that area allows
+    for (`easy-concrete`: "allows for 4.5 m³ of N32 concrete · 150 mm average
+    over 30 m²").
+11. **The three confidence levels are on the card** (same day: "show the
+    different confidence levels"): `GradeLevels` (`easy-levels`, three
+    `easy-level[data-level][data-on]` cells — High, Medium, Low, each with
+    what it takes from `EASY_GRADE_RULES`, the one this figure earned lit and
+    marked "this figure"), under the reason. The folded "How the confidence is
+    graded" panel stays for the detail.
+12. **Save, print, turn into a full quote** (same day: "Saving or printing a
+    budget, and turning one into a full quote"). The actions row
+    (`easy-actions`) carries **For** (`easy-name`, the project or address) and
+    three buttons. **Save budget** (`easy-save`; "Save changes" once a saved
+    budget is open, with "save as new" `easy-save-new`; a blank name is asked
+    for and nothing is saved): `budgetRecord({name, group, area, ticks}, at,
+    {id, by, now, marginPct, quoteProjectId})` → `{id, name, group, area,
+    ticks, marginPct, savedAt, savedBy, quoteProjectId, figures: {sellPerM2,
+    sell, cost, costPerM2, low, high, margin, grade, reason}}` into the ONE
+    shared list `gradcon-easy-budgets` (`EASY_BUDGETS_KEY`, App's
+    `useStoredState`, so it syncs like any id-keyed list) through
+    `saveBudgetPatch` (same id replaced in place, a new one on top);
+    `dropBudgetPatch` deletes (two clicks). A saved budget keeps the INPUTS and
+    the figures as they stood; **Open** (`easy-saved-open`, in the "Saved
+    budgets (N)" fold `easy-panel-saved`) puts the inputs back and works the
+    figure out again at today's rates, saying what it was saved at.
+    **Print budget** (`easy-print-button` → `window.print()`): the screen is
+    `print:hidden` and `EasyPrint` (`easy-print`, `hidden print:block`) is the
+    page — Gradcon, "Budget estimate", the name, the slab, the budget rate per
+    m², the total ex GST / GST / inc GST, the likely range, what a m² allows
+    for (`recipeRows` + labour), what is not included, "not a tender price: a
+    firm quotation follows a takeoff from the drawings", prepared by. **It is
+    client-safe: never the direct cost, the margin, the pies or the grade's
+    reason (which quotes past direct prices)** — `verify.mjs` pins those
+    fields out of the component. **Turn into a full quote** (`easy-make-quote`
+    → says what it will do → `easy-make-quote-confirm`): `easyProjectQuote(at,
+    {name, status, by, today, now, budgetId})` → App's `createFromEasy(quote)`
+    (the row written through `writeQuoteChecked` FIRST, then the index entry,
+    then the project is opened; a row that did not land adds nothing and says
+    so). The project is the slab as ONE real element (`easy: true`, label =
+    `budgetTitle`, `measureM2` = the area, the recipe's quantities on the
+    catalog rows) **priced to the cent as the budget was**: the labour read
+    off past slabs is ONE custom lump row (`EASY_LABOUR_ROW`) on a blank crew
+    sheet with `labourAuto: false`, and the project carries
+    `HANDOVER_LIVE_OFF` — or the live crew prefill would count the labour
+    twice (a budget whose labour came from the crew plan keeps that crew sheet
+    and the prefill stays on); overheads and contingency are 0 and the margin
+    is the budget's; an unnamed budget is "Budget — <slab>"; status = the
+    Settings new-project status. `quote.easyBudget` records where it came from
+    and `quote.importFlags` (five lines: quantities are a budget not a takeoff,
+    the lump row and how to replace it, the on-costs, the grade and its
+    reason, what is not in it) show once in `ImportFlagsBanner`, titled "Made
+    from a Quick Quote budget — check these before you price it" (its `title`
+    prop). `pricedSlabs` skips an `easy` element, so a quote made from a
+    budget is never read back as priced history. A named budget is saved with
+    the `quoteProjectId` it became ("quote made" in the list).
+13. **Not built (stage two / later)**: the standalone app; footings, piers,
+    walls; base course; site conditions.
 `verify.mjs` covers the facts, the dedupe, the matching and its relaxations,
 the recipe, the element's catalog rows, both labour paths, the priced slabs,
 the fitted trend, the grade's thresholds and wording, the rate card and the
 wiring; `test-easy-quote.mjs` proves the tile, the nav button and the tab, the
 figures against the library, the pies, the rate card beside it, each tick, a
 6 m² slab, the margin, GST, the four fold-away panels, the suspended kind and
-that nothing was written (33 checks). The method was also run read-only over
+the three confidence levels, the concrete line, N16 bar, save / save changes / save as new / open / delete, the client-safe print, the quote made and opened at the budget's cost and sell, and that nothing was written before a button was pressed (57 checks). The method was also run read-only over
 the live takeoffs and quotes that day (101 past slabs, 57 priced): with edge
 and internal beams ticked (what most past slabs had) the figure sat within
 about ±20% of what similar-size slabs had been priced at from 50 m² up, and

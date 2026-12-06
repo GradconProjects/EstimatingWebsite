@@ -20,9 +20,9 @@
  *
  * Kept self-contained on purpose: stage two is a standalone app for Grady built on this same module.
  */
-import { ELEMENT_TYPES, FULL_CATALOG } from "../data/catalog.js";
+import { ELEMENT_TYPES, FULL_CATALOG, CREW_TASKS_VER } from "../data/catalog.js";
 import { newElementItem, rateKey, computeElementCost, computeElementSell, elementScope } from "./costing.js";
-import { liveHandover } from "./handover.js";
+import { liveHandover, HANDOVER_LIVE_OFF } from "./handover.js";
 import { effectiveRates } from "./rateFreeze.js";
 
 /** The two slab kinds the tab asks about. A raft, a slab on ground and a basement slab are ONE kind — what tells them
@@ -143,11 +143,18 @@ export function matchSlabs(facts, { group, area, ticks }) {
   return { matches, relaxed, window, exact: pool.filter((f) => sameTicks(f, ticks, tickKeys)).length, sizeLow: areas.length ? Math.min(...areas) : null, sizeHigh: areas.length ? Math.max(...areas) : null, pool: pool.length };
 }
 
+/**
+ * The standard products a Quick Quote is priced on (Boma, 6 Dec 2026: "concrete should be N32 and steel should be
+ * N16") — whatever grade or bar the past slabs used, their QUANTITIES are what is read; the price is N32 and N16.
+ */
+export const EASY_GRADE = 32;
+export const EASY_BAR = "N16";
+
 /** The quantities per m² of a set of similar slabs at a percentile (0.5 = the typical slab), and the products most of them used. */
 export function recipeFrom(matches, p = 0.5) {
   const per = Object.fromEntries(EASY_MEASURES.map((m) => [m.key, quantile(matches.map((f) => f.per[m.key]), p) || 0]));
   const most = (k) => { const c = {}; matches.forEach((f) => { if (f[k]) c[f[k]] = (c[f[k]] || 0) + 1; }); return Object.entries(c).sort((a, b) => b[1] - a[1]).map((e) => e[0])[0] || null; };
-  return { per, grade: most("grade"), mesh: most("mesh"), trench: most("trench"), n: matches.length };
+  return { per, grade: EASY_GRADE, bar: EASY_BAR, mesh: most("mesh"), trench: most("trench"), n: matches.length };
 }
 
 const round = (x, dp) => { const k = 10 ** dp; return Math.round(x * k) / k; };
@@ -163,12 +170,11 @@ export function easyElement({ group, ticks, area }, recipe) {
   const it = newElementItem(type);
   const A = n(area), per = recipe.per, qtys = {}, qtyBasis = {};
   const put = (catKey, name, qty, dp = 2) => { const k = keyOf(catKey, name); if (k && qty > 0.0005) qtys[k] = round(qty, dp); return k; };
-  const gradeRow = (g) => (g && productOf("CONCRETE", `${g} mpa`) ? `${g} mpa` : "32 mpa");
-  put("CONCRETE", gradeRow(recipe.grade), per.concM3 * A);
+  put("CONCRETE", `${EASY_GRADE} mpa`, per.concM3 * A);
   put("CONCRETE", "Blinding concrete", per.blindM3 * A);
-  const n12 = productOf("PROCESSED BAR", "N12");
-  const kgPerM = n12 ? n((Array.isArray(n12.raw) ? n12.raw[2] : n12.raw.unitWeight)) : 0;
-  if (kgPerM > 0) put("PROCESSED BAR", "N12", (per.barKg * A) / kgPerM, 1);
+  const bar = productOf("PROCESSED BAR", EASY_BAR);
+  const kgPerM = bar ? n((Array.isArray(bar.raw) ? bar.raw[2] : bar.raw.unitWeight)) : 0;
+  if (kgPerM > 0) put("PROCESSED BAR", EASY_BAR, (per.barKg * A) / kgPerM, 1);
   put("SQUARE MESH", recipe.mesh && productOf("SQUARE MESH", recipe.mesh) ? recipe.mesh : "SL82", per.meshM2 * A, 1);
   const tk = put("TRENCH MESH", recipe.trench && productOf("TRENCH MESH", recipe.trench) ? recipe.trench : "3 Bar-L11TM", per.trenchLm * A, 1);
   if (tk && qtys[tk]) qtyBasis[tk] = "m";
@@ -342,7 +348,7 @@ export function recipeRows(recipe) {
   const p = recipe.per, rows = [];
   if (p.concM3 > 0) rows.push({ label: `Concrete${recipe.grade ? ` (N${recipe.grade})` : ""}`, value: `${Math.round(p.concM3 * 1000)} mm`, note: "equivalent thickness, beams included" });
   if (p.blindM3 > 0) rows.push({ label: "Blinding concrete", value: `${Math.round(p.blindM3 * 1000)} mm` });
-  if (p.barKg > 0) rows.push({ label: "Bar reinforcement", value: `${round(p.barKg, 1)} kg/m²` });
+  if (p.barKg > 0) rows.push({ label: `Bar reinforcement (${recipe.bar || EASY_BAR})`, value: `${round(p.barKg, 1)} kg/m²` });
   if (p.meshM2 > 0) rows.push({ label: `Sheet mesh${recipe.mesh ? ` (${recipe.mesh})` : ""}`, value: `${round(p.meshM2, 2)} m²/m²` });
   if (p.trenchLm > 0) rows.push({ label: `Trench mesh${recipe.trench ? ` (${recipe.trench})` : ""}`, value: `${round(p.trenchLm, 2)} m/m²` });
   if (p.edgeLm > 0) rows.push({ label: "Edge formwork", value: `${round(p.edgeLm, 2)} m/m²` });
@@ -351,4 +357,79 @@ export function recipeRows(recipe) {
   if (p.excM3 > 0) rows.push({ label: "Excavation", value: `${Math.round(p.excM3 * 1000)} mm`, note: "dug depth, averaged over the slab" });
   if (p.spoilM3 > 0) rows.push({ label: "Spoil removal", value: `${Math.round(p.spoilM3 * 1000)} mm` });
   return rows;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Saving a budget, and turning one into a full quote (Boma, 6 Dec 2026: "i want to add it: Saving or printing a
+// budget, and turning one into a full quote"). Pure: the list and the quote are built here; the tab's host stores them.
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** The shared row the saved budgets live in (an id-keyed list — merged per entry by the storage hook). */
+export const EASY_BUDGETS_KEY = "gradcon-easy-budgets";
+
+/** "Ground slab 20 m² — edge beams, internal beams (strips)". */
+export function budgetTitle({ group, area, ticks }) {
+  const parts = group === "suspended" ? [] : EASY_TICKS.filter((t) => ticks && ticks[t.key]).map((t) => t.label.toLowerCase());
+  return `${group === "suspended" ? "Suspended slab" : "Ground slab"} ${round(n(area), 1).toLocaleString("en-AU")} m²${parts.length ? ` — ${parts.join(", ")}` : ""}`;
+}
+
+/**
+ * One saved budget: the question as asked, and the answer AS IT STOOD that day (the figures are a snapshot — opening
+ * the budget asks the question again at today's rates, and the saved figure stays beside it).
+ */
+export function budgetRecord({ name, group, area, ticks }, at, { id, by = null, now, marginPct = null, quoteProjectId = null } = {}) {
+  return {
+    id, name: String(name || "").trim(), group: group === "suspended" ? "suspended" : "ground", area: n(area),
+    ticks: group === "suspended" ? {} : Object.fromEntries(EASY_TICKS.map((t) => [t.key, !!(ticks && ticks[t.key])])),
+    marginPct: marginPct === null || marginPct === undefined ? null : Number(marginPct), savedAt: now, savedBy: by, quoteProjectId,
+    figures: at && at.ok ? { sellPerM2: at.sellPerM2, sell: at.sell, cost: at.cost, costPerM2: at.costPerM2, low: at.lowSellPerM2, high: at.highSellPerM2, margin: at.margin, grade: at.grade, reason: at.reason } : null,
+  };
+}
+
+/** The list with a budget saved: the same id is replaced in place, a new one goes on top. */
+export function saveBudgetPatch(list, record) {
+  const xs = Array.isArray(list) ? list : [];
+  return xs.some((b) => b && b.id === record.id) ? xs.map((b) => (b && b.id === record.id ? record : b)) : [record, ...xs];
+}
+/** The list without one budget. */
+export function dropBudgetPatch(list, id) {
+  return (Array.isArray(list) ? list : []).filter((b) => b && b.id !== id);
+}
+
+/**
+ * A budget as a FULL QUOTE: one project with the slab as a real element, priced to the cent as the budget was.
+ *   - the quantities are the recipe × the area on the catalog's rows (to be replaced from the drawings — it says so);
+ *   - the labour & plant read off past slabs rides on ONE custom row, the crew sheet is blank, the element's own auto
+ *     crew days are off and the project's live crew prefill is switched off — or the labour would be counted twice
+ *     (a budget whose labour came from the crew plan keeps that crew sheet instead, and the prefill stays on);
+ *   - overheads and contingency are 0 and the margin is the budget's, because that is how the budget was sold;
+ *   - the element is tagged `easy`, so a quote made from a budget is never read back as priced history.
+ * `quote.importFlags` tells the estimator all of this once, on the project.
+ */
+export function easyProjectQuote(at, { name = "", status, by = null, today, now, budgetId = null, newId } = {}) {
+  if (!at || !at.ok) return null;
+  const title = budgetTitle(at);
+  const lump = !!at.labourFrom;
+  const fresh = newElementItem(typeById(at.item.typeId));
+  const item = lump
+    ? { ...fresh, id: newId || fresh.id, label: title, measureM2: at.area, qtys: { ...at.item.qtys }, qtyBasis: { ...(at.item.qtyBasis || {}) }, labourAuto: false, tasksVer: CREW_TASKS_VER, easy: true,
+        additional: [{ id: EASY_LABOUR_ROW, name: "Labour & plant — as similar past slabs were priced (budget)", unit: "item", qty: 1, rate: round(at.labour, 2) }] }
+    : { ...at.item, id: newId || fresh.id, label: title, easy: true };
+  const slabs = at.matches.length;
+  item.description = `From a Quick Quote budget: the typical quantities of ${slabs} similar past slab${slabs === 1 ? "" : "s"} × ${round(at.area, 1)} m². Replace them from the drawings.`;
+  const dollars = Math.round(at.labour).toLocaleString("en-AU");
+  const flags = [
+    `Every quantity on "${title}" is the typical past slab × ${round(at.area, 1)} m² — a budget, not a takeoff. Replace them from the drawings.`,
+    lump ? `Labour & plant is ONE lump row (${"$"}${dollars}), as similar past slabs were priced. The crew sheet is blank and the live crew prefill is off — fill the crew sheet and delete the lump row, or keep the lump.`
+      : "Labour & plant is the automatic crew plan's — there were too few priced slabs to read it from. Check the crew sheet.",
+    `Overheads and contingency are set to 0 and the margin to ${round(at.margin * 100, 1)}%, as the budget was sold. Set them as you price the job.`,
+    `The budget graded ${at.grade} confidence. ${at.reason.replace(/^(High|Medium|Low): /, "")}`,
+    "Not in the budget: base course, footings, piers and walls, special finishes, and anything the site adds.",
+  ];
+  return {
+    projectName: String(name || "").trim() || `Budget — ${title}`, clientName: "", projectDate: today, gfa: undefined,
+    overheadPct: 0, contingencyPct: 0, marginPct: at.margin, status, items: [item], ...(lump ? HANDOVER_LIVE_OFF : {}),
+    easyBudget: { id: budgetId, at: now, by, group: at.group, area: at.area, ticks: at.ticks, sellPerM2: at.sellPerM2, sell: at.sell, cost: at.cost, grade: at.grade },
+    importFlags: flags,
+  };
 }

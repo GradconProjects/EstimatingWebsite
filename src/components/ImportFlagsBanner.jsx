@@ -8,15 +8,15 @@ import { AlertTriangle, X } from "lucide-react";
  * import is built on. Dismissing just clears quote.importFlags; nothing
  * else about the quote changes.
  */
-export default function ImportFlagsBanner({ flags, onDismiss }) {
+export default function ImportFlagsBanner({ flags, onDismiss, title }) {
   if (!flags || flags.length === 0) return null;
   return (
-    <div className="print:hidden mb-3 rounded-xl border border-amber-300 bg-amber-50 overflow-hidden">
+    <div className="print:hidden mb-3 rounded-xl border border-amber-300 bg-amber-50 overflow-hidden" data-testid="import-flags">
       <div className="flex items-start gap-2.5 px-4 py-3">
         <AlertTriangle size={18} className="flex-none mt-0.5 text-amber-600" />
         <div className="flex-1 min-w-0">
           <div className="font-semibold text-amber-900 text-sm mb-1">
-            Imported from Estimates — {flags.length} item{flags.length === 1 ? "" : "s"} need a look
+            {title || <>Imported from Estimates — {flags.length} item{flags.length === 1 ? "" : "s"} need a look</>}
           </div>
           <ul className="space-y-1 text-xs text-amber-800 list-disc list-inside">
             {flags.map((f, i) => (

@@ -4952,6 +4952,9 @@ check("Project Geometry carries a COUNT: $/no. leads the benchmark rates, sums a
     const a = N.parseFeed(rss), b = N.parseFeed(gn), c = N.parseFeed(atom);
     assert.deepEqual([a.length, a[0].title, a[0].snippet, a[0].at], [2, "Affordable Homes Need Affordable Materials", "CCAA calls for consistent policy & supply.", "2026-10-21T01:00:00.000Z"]);
     assert.deepEqual([b[0].title, b[0].outlet, b[1].title, b[1].outlet], ["VCAT clears building surveyor in cladding action", "Lander & Rogers", "VCAT clears building surveyor in cladding action", "The Age"], "the outlet is split off a Google News title, from <source> when present");
+    // a Google News description is entity-encoded HTML that only repeats the headline: never raw markup on the rail (6 Dec 2026)
+    assert.equal(b[0].snippet, ""); assert.equal(N.stripTags('&lt;a href="https://x.example/a"&gt;Fined &amp;amp; warned&lt;/a&gt;&amp;nbsp;&lt;font color="#6f6f6f"&gt;Outlet&lt;/font&gt;').includes("<"), false);
+    assert.equal(N.parseFeed('<rss><channel><item><title>Carbon in concrete</title><link>https://x.example/1</link><description>&lt;p&gt;A new &lt;b&gt;specification&lt;/b&gt; guide is out.&lt;/p&gt;</description></item></channel></rss>')[0].snippet, "A new specification guide is out.");
     assert.deepEqual([c[0].title, c[0].link, c[0].at, c[0].snippet], ["NCC 2025 adoption dates", "https://abcb.example/ncc", "2026-10-20T03:00:00.000Z", "States adopt the 2025 edition from May 2027."]);
     const now = new Date("2026-10-23T00:00:00Z");
     const merged = N.mergeNews([{ source: { id: "ccaa", label: "CCAA" }, items: a }, { source: { id: "vba", label: "VBA / BPC" }, items: b }, { source: { id: "ncc", label: "NCC / ABCB" }, items: c }], { now, maxAgeDays: 120 });
@@ -7002,15 +7005,18 @@ check("Cost per m² — the easy quote (Boma for Grady, 6 Dec 2026): typical qua
   assert.equal(E.matchSlabs(facts, { group: "suspended", area: 20, ticks: {} }).matches.length, 0);
   // ---- the recipe and the real element
   const rec = E.recipeFrom(m20.matches);
-  assert.ok(near(rec.per.concM3, 0.2) && near(rec.per.meshM2, 1.1) && rec.grade === "32" && rec.mesh === "SL82" && rec.n === m20.matches.length, "the typical slab among the matches");
+  assert.ok(near(rec.per.concM3, 0.2) && near(rec.per.meshM2, 1.1) && rec.grade === 32 && rec.bar === "N16" && rec.mesh === "SL82" && rec.n === m20.matches.length, "the typical slab among the matches");
   const el = E.easyElement({ group: "ground", ticks: { edge: true }, area: 20 }, rec);
   assert.equal(el.typeId, "raft_foundation"); assert.equal(E.easyElement({ group: "ground", ticks: {}, area: 20 }, rec).typeId, "slab_on_ground"); assert.equal(E.easyElement({ group: "suspended", area: 20 }, rec).typeId, "suspended_slab");
   assert.equal(el.measureM2, 20); assert.equal(el.soilAuto, false);
   Object.keys(el.qtys).forEach((k) => assert.ok(rates[k], `every quantity sits on a real catalog row: ${k}`));
   assert.ok(near(el.qtys[rateKey("CONCRETE", "32 mpa", "m3")], 4) && near(el.qtys[rateKey("SQUARE MESH", "SL82", "m2")], 22) && near(el.qtys[rateKey("CONCRETE", "Blinding concrete", "m3")], 0.2) && near(el.qtys[rateKey("OTHER ACCESSORIES", "Vapour barrier", "m2")], 22) && near(el.qtys[rateKey("OTHER ALLOWANCES", "Excavation", "m3")], 1));
   const tkKey = rateKey("TRENCH MESH", "3 Bar-L11TM", "length"); assert.ok(el.qtys[tkKey] > 0 && el.qtyBasis[tkKey] === "m", "trench mesh is in metres, and marked so");
-  const n12kg = catalogAll.FULL_CATALOG.find((c) => c.key === "PROCESSED BAR").products.map((p) => (Array.isArray(p) ? { name: p[0], unitWeight: p[2] } : p)).find((p) => p.name === "N12").unitWeight;
-  assert.ok(n12kg > 0 && near(el.qtys[rateKey("PROCESSED BAR", "N12", "m")], (1.776 * 20) / n12kg, 0.06), "bar kg laid on the N12 row by the catalog's own kg/m");
+  const n12kg = catalogAll.FULL_CATALOG.find((c) => c.key === "PROCESSED BAR").products.map((p) => (Array.isArray(p) ? { name: p[0], unitWeight: p[2] } : p)).find((p) => p.name === "N16").unitWeight;
+  assert.ok(n12kg > 0 && near(el.qtys[rateKey("PROCESSED BAR", "N16", "m")], (1.776 * 20) / n12kg, 0.06) && el.qtys[rateKey("PROCESSED BAR", "N12", "m")] === undefined, "bar kg laid on the N16 row by the catalog's own kg/m");
+  // the standard products (Boma, 6 Dec 2026: "concrete should be N32 and steel should be N16") — whatever the past slabs used
+  assert.equal(E.EASY_GRADE, 32); assert.equal(E.EASY_BAR, "N16");
+  { const odd = E.recipeFrom(m20.matches.map((f) => ({ ...f, grade: "25" })), 0.5); assert.equal(odd.grade, 32); const e2 = E.easyElement({ group: "ground", ticks: {}, area: 20 }, odd); assert.ok(e2.qtys[rateKey("CONCRETE", "32 mpa", "m3")] > 0 && e2.qtys[rateKey("CONCRETE", "25 mpa", "m3")] === undefined, "N32 even when the past slabs were N25"); assert.ok(E.recipeRows(odd).some((r) => r.label === "Concrete (N32)") && E.recipeRows(odd).some((r) => r.label === "Bar reinforcement (N16)")); }
   // ---- priced through the real costing; the labour as given, or (none given) the crew plan
   const pl = E.priceElement(el, rates, 0.25, 5000);
   assert.ok(near(pl.labour, 5000) && near(pl.cost, pl.materials + 5000) && near(pl.sell, pl.cost / 0.75) && pl.item.tasks.length === 0, "cost = the costing's materials + the labour; sell = cost ÷ (1 − margin)");
@@ -7050,16 +7056,59 @@ check("Cost per m² — the easy quote (Boma for Grady, 6 Dec 2026): typical qua
   assert.ok(E.recipeRows(q.at.recipe).some((r) => /Concrete \(N32\)/.test(r.label) && r.value === "200 mm"));
   // ---- the wiring: its own conspicuous tab; the screen draws the library and prices nothing; the readings write nothing
   const app = fs.readFileSync(new URL("../src/App.jsx", import.meta.url), "utf8");
-  assert.match(app, /\{ key: "easy", label: "Cost per m²", Icon: Calculator, loud: true \}/); assert.match(app, /view === "easy" && <EasyQuoteView projects=\{projects\} rates=\{rates\} \/>/); assert.match(app, /initial === "drive" \|\| initial === "easy"/);
+  assert.match(app, /\{ key: "easy", label: "Quick Quote", Icon: Calculator, loud: true \}/); assert.match(app, /view === "easy" && <EasyQuoteView projects=\{projects\} rates=\{rates\} budgets=\{easyBudgets\} setBudgets=\{setEasyBudgets\} onCreateQuote=\{createFromEasy\} defaultStatus=\{prefStatus\(\)\} me=\{workUser\(portalUser\(\)\)\} \/>/); assert.match(app, /initial === "drive" \|\| initial === "easy"/);
   const view = fs.readFileSync(new URL("../src/components/EasyQuoteView.jsx", import.meta.url), "utf8");
   assert.match(view, /easyQuote\(\{ group, area, ticks \}, \{ facts: data\.facts, priced: data\.priced, rates, marginPct: m \}\)/); assert.ok(!/computeElementCost|computeRowTotal|sellAtMargin|liveHandover/.test(view), "the screen prices nothing itself");
   for (const id of ["easy-at-area", "easy-card", "easy-rate", "easy-reason", "easy-card-row", "easy-gst-inc", "easy-margin"]) assert.ok(view.includes(`data-testid="${id}"`), id);
   assert.match(view, /<GradeChip grade=\{at\.grade\} testId="easy-grade" \/>/);
+  // the three confidence levels are on the card, the earned one lit ("show the different confidence levels")
+  assert.match(view, /<GradeLevels grade=\{at\.grade\} \/>/); assert.match(view, /data-testid="easy-level" data-level=\{l\.key\} data-on=/); assert.match(view, /> Quick Quote<\/h1>/);
+  // ---- save, print, turn into a full quote (Boma, 6 Dec 2026: "Saving or printing a budget, and turning one into a full quote")
+  assert.equal(E.EASY_BUDGETS_KEY, "gradcon-easy-budgets");
+  assert.equal(E.budgetTitle({ group: "ground", area: 20, ticks: { edge: true } }), E.budgetTitle(q.at));
+  assert.match(E.budgetTitle({ group: "ground", area: 20, ticks: { edge: true, internal: true } }), /20 m²/); assert.match(E.budgetTitle({ group: "suspended", area: 85.5, ticks: {} }), /85\.5 m²/);
+  const b1 = E.budgetRecord({ name: "  12 Beach Road  ", group: "ground", area: 20, ticks: { edge: true } }, q.at, { id: "b1", by: "grady", now: "2026-12-06T02:00:00.000Z", marginPct: null });
+  assert.equal(b1.id, "b1"); assert.equal(b1.name, "12 Beach Road"); assert.equal(b1.savedBy, "grady"); assert.equal(b1.savedAt, "2026-12-06T02:00:00.000Z"); assert.equal(b1.marginPct, null); assert.equal(b1.quoteProjectId, null);
+  assert.ok(near(b1.figures.sellPerM2, q.at.sellPerM2) && near(b1.figures.sell, q.at.sell) && near(b1.figures.cost, q.at.cost) && b1.figures.grade === q.at.grade && b1.figures.reason === q.at.reason, "the figures as they stood when it was saved");
+  assert.equal(E.budgetRecord({ name: "x", group: "ground", area: 20, ticks: {} }, { ok: false }, { id: "z" }).figures, null);
+  const list1 = E.saveBudgetPatch([], b1); assert.equal(list1.length, 1);
+  const b2 = E.budgetRecord({ name: "Second", group: "ground", area: 50, ticks: {} }, q.at, { id: "b2", now: "2026-12-06T03:00:00.000Z" });
+  const list2 = E.saveBudgetPatch(list1, b2); assert.deepEqual(list2.map((b) => b.id), ["b2", "b1"], "a new budget goes on top");
+  const list3 = E.saveBudgetPatch(list2, { ...b1, name: "12 Beach Rd (rev)" }); assert.deepEqual(list3.map((b) => b.id), ["b2", "b1"]); assert.equal(list3[1].name, "12 Beach Rd (rev)"); assert.equal(list2[1].name, "12 Beach Road", "never mutated");
+  assert.deepEqual(E.dropBudgetPatch(list3, "b2").map((b) => b.id), ["b1"]); assert.deepEqual(E.dropBudgetPatch(list3, "nope").length, 2); assert.deepEqual(E.saveBudgetPatch(null, b1).length, 1); assert.deepEqual(E.dropBudgetPatch(undefined, "x"), []);
+  // the full quote: one project, the slab as a real element, priced to the cent as the budget was
+  const pq = E.easyProjectQuote(q.at, { name: "12 Beach Road", status: "Queued", by: "grady", today: "2026-12-06", now: "2026-12-06T02:00:00.000Z", budgetId: "b1", newId: "el1" });
+  assert.equal(pq.projectName, "12 Beach Road"); assert.equal(pq.status, "Queued"); assert.equal(pq.projectDate, "2026-12-06"); assert.equal(pq.overheadPct, 0); assert.equal(pq.contingencyPct, 0); assert.equal(pq.marginPct, q.at.margin); assert.equal(pq.items.length, 1);
+  const pe = pq.items[0];
+  assert.equal(pe.id, "el1"); assert.equal(pe.easy, true); assert.equal(pe.measureM2, 20); assert.equal(pe.labourAuto, false); assert.equal(pe.label, E.budgetTitle(q.at)); assert.match(pe.description, /From a Quick Quote budget: the typical quantities of \d+ similar past slabs? × 20 m²\. Replace them from the drawings\./);
+  assert.deepEqual(pe.additional.map((r) => [r.id, r.qty, r.unit]), [[E.EASY_LABOUR_ROW, 1, "item"]]); assert.ok(near(pe.additional[0].rate, q.at.labour, 0.006), "labour & plant on ONE lump row");
+  assert.ok(pe.tasks.length > 0 && pe.tasks.every((t) => !t.qtys || Object.keys(t.qtys).length === 0), "the crew sheet is there and blank");
+  assert.equal(pq.handoverLive, false); assert.equal(pq.handoverMode, "off");
+  assert.ok(near(computeElementCost(pe, rates, "both").total, q.at.cost, 0.011), "the quote's direct cost IS the budget's");
+  assert.ok(near(C.computeElementSell(pe, rates, pq, "both").sell, q.at.sell, 0.02), "and its sell IS the budget's (overheads and contingency 0, the budget's margin)");
+  assert.equal(pq.importFlags.length, 5); assert.match(pq.importFlags[0], /a budget, not a takeoff\. Replace them from the drawings/); assert.match(pq.importFlags[1], /ONE lump row \(\$[\d,]+\)/); assert.match(pq.importFlags[2], /Overheads and contingency are set to 0 and the margin to 25%/); assert.match(pq.importFlags[3], new RegExp(`The budget graded ${q.at.grade} confidence`));
+  assert.deepEqual(pq.easyBudget, { id: "b1", at: "2026-12-06T02:00:00.000Z", by: "grady", group: "ground", area: 20, ticks: q.at.ticks, sellPerM2: q.at.sellPerM2, sell: q.at.sell, cost: q.at.cost, grade: q.at.grade });
+  assert.match(E.easyProjectQuote(q.at, { name: "  " }).projectName, /^Budget — /); assert.equal(E.easyProjectQuote({ ok: false }, {}), null); assert.equal(E.easyProjectQuote(null, {}), null);
+  assert.equal(E.pricedSlabs([{ name: "Made from a budget", scope: "both", items: pq.items }], rates).length, 0, "a quote made from a budget is never read back as priced history");
+  // a budget whose labour came from the crew plan keeps that crew sheet, and the prefill stays on
+  { const thin = E.easyQuoteAt({ group: "ground", area: 20, ticks: { edge: true } }, { ...ctx, priced: [] }); assert.ok(thin.ok && !thin.labourFrom); const tq = E.easyProjectQuote(thin, { name: "Thin", status: "Queued", today: "2026-12-06", now: "x" }); assert.equal(tq.handoverMode, undefined); assert.equal((tq.items[0].additional || []).length, 0); assert.match(tq.importFlags[1], /automatic crew plan/); assert.ok(near(computeElementCost(tq.items[0], rates, "both").total, thin.cost, 0.011)); }
+  // the wiring: one shared list, the row written before the index entry, the print is client-safe
+  assert.match(app, /const \[easyBudgets, setEasyBudgets\] = useStoredState\(EASY_BUDGETS_KEY, \[\]\);/);
+  { const fn = app.slice(app.indexOf("const createFromEasy"), app.indexOf("const createFromEasy") + 900); assert.ok(fn.indexOf("writeQuoteChecked") > 0 && fn.indexOf("writeQuoteChecked") < fn.indexOf("setProjects"), "the row lands before the list entry"); assert.match(fn, /return \{ ok: false, error:/); assert.match(fn, /setActiveId\(/); }
+  assert.match(app, /title=\{quote\.easyBudget \? "Made from a Quick Quote budget — check these before you price it" : undefined\}/);
+  for (const id of ["easy-name", "easy-save", "easy-save-new", "easy-print-button", "easy-make-quote", "easy-make-quote-confirm", "easy-saved-row", "easy-saved-open", "easy-saved-delete", "easy-saved-delete-confirm", "easy-print", "easy-print-rate", "easy-print-total"]) assert.ok(view.includes(`data-testid="${id}"`), id);
+  assert.match(view, /fold\("saved", `Saved budgets \(\$\{saved\.length\}\)`\)/);
+  { const pr = view.slice(view.indexOf("function EasyPrint"), view.indexOf("export default function EasyQuoteView")); assert.ok(pr.length > 500 && !/at\.cost|at\.margin|at\.reason|at\.materials|at\.labour\b|costPerM2|at\.history/.test(pr), "the printed budget never carries the direct cost, the margin or the grade's reason"); assert.match(pr, /not a tender price/); assert.match(pr, /hidden print:block/); }
+  assert.match(view, /<div className="print:hidden max-w-\[1500px\]/);
   assert.match(view, /fold\("recipe"/); assert.match(view, /fold\("slabs"/); assert.match(view, /fold\("grade"/); assert.match(view, /fold\("excluded"/);
   const loader = fs.readFileSync(new URL("../src/lib/easyQuoteData.js", import.meta.url), "utf8") + fs.readFileSync(new URL("../src/lib/easyQuote.js", import.meta.url), "utf8");
   assert.ok(!/writeQuote|patchQuoteFields|localStorage\.setItem|\.upsert\(|\.update\(|\.insert\(/.test(loader), "read-only: no project, takeoff or rate is written");
   assert.match(fs.readFileSync(new URL("../src/lib/estimatesRead.js", import.meta.url), "utf8"), /export async function readAllTakeoffs\(deps = \{\}\)/);
   const shell = fs.readFileSync(new URL("../portal/portal-shell.html", import.meta.url), "utf8");
+  assert.match(shell, /<h2>Quick Quote<\/h2>/); assert.match(shell, /confidence grade">Quick Quote<\/button>/); assert.ok(!/>Cost per m²<\/(button|h2)>/.test(shell));
+  // the dashboard: every tile in one row, the pick-up cards in one row and a wider updates rail on a wide screen (6 Dec 2026)
+  assert.match(shell, /\.panel-grid\{ --tiles:9; display:grid; grid-template-columns:repeat\(var\(--tiles\), minmax\(0,1fr\)\)/); assert.equal((shell.match(/class="panel-btn"/g) || []).length, 9, "--tiles is the number of tiles");
+  assert.match(shell, /@media \(min-width:1500px\)\{\s*\.welcome-grid\{ grid-template-columns:minmax\(0,1fr\) 460px; \}/); assert.match(shell, /\.welcome-recent \.recent-grid\{ grid-template-columns:none; grid-auto-flow:column; grid-auto-columns:minmax\(0,300px\); justify-content:center; \}/);
   assert.match(shell, /<button data-menu="easy" class="menu-loud"/); assert.match(shell, /easy:\s+\{ target:'quotes',\s+view:'easy' \}/); assert.match(shell, /class="panel-btn" data-target="quotes" data-initial-view="easy"/); assert.match(shell, /\.app-menu button\.menu-loud\{/);
 });
 
