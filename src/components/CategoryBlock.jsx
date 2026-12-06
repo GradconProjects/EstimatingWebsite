@@ -1,6 +1,6 @@
 import { Fragment } from "react";
 import { ChevronDown, ChevronRight, Plus, X } from "lucide-react";
-import { rateKey, money2, rowRate, computeRowTotal, rowContext, columnBasis, autoSoilRemoval, autoBlindingConcrete, blindingBuildUp, isQuantityOnlyKey, autoMinimumCartage, autoConcreteSurcharge, autoEnvironmentLevy, additionalRowsFor, additionalRowTotal, autoPigmentWashout, autoSpecialistShortLoad, productLabel, visibleProducts, isBlindingProduct, blindingIncluded, catalogRate, isUnconfirmedStockRow, shotcreteAllIn } from "../lib/costing.js";
+import { rateKey, money2, rowRate, computeRowTotal, rowContext, columnBasis, autoSoilRemoval, soilRemovalOffer, soilAutoOn, autoBlindingConcrete, blindingBuildUp, isQuantityOnlyKey, autoMinimumCartage, autoConcreteSurcharge, autoEnvironmentLevy, additionalRowsFor, additionalRowTotal, autoPigmentWashout, autoSpecialistShortLoad, productLabel, visibleProducts, isBlindingProduct, blindingIncluded, catalogRate, isUnconfirmedStockRow, shotcreteAllIn } from "../lib/costing.js";
 import { SPECIALIST_CONCRETE_KEY, SHOTCRETE_ALLIN } from "../data/catalog.js";
 import { NumInput, CommitNumInput } from "./atoms.jsx";
 import { validityState, validityLabel, formatValidUntil } from "../lib/rateValidity.js";
@@ -79,7 +79,7 @@ function ValidityChip({ validUntil }) {
  * shouldn't apply to a given job, the estimator just leaves those rows
  * blank (blank quantities cost nothing — see computeElementCost).
  */
-export default function CategoryBlock({ cat, item, rates, onQtyChange, onStockBasis, entryTone, onRateChange, onRowRateChange, onQuoteAmountChange, onLibraryRateChange, onOpenLibrary, libraryNote, catOpen, toggleCat, catTotal, onAddCustom, onRemoveCustom, onChangeCustom, charged = true, excludedTotal = 0, scopeName = "" }) {
+export default function CategoryBlock({ cat, item, rates, onQtyChange, onStockBasis, onSoilAuto, entryTone, onRateChange, onRowRateChange, onQuoteAmountChange, onLibraryRateChange, onOpenLibrary, libraryNote, catOpen, toggleCat, catTotal, onAddCustom, onRemoveCustom, onChangeCustom, charged = true, excludedTotal = 0, scopeName = "" }) {
   const hasWeight = cat.products.some((p) => p.unitWeight != null);
   // Custom rows the estimator added under THIS category (item.additional
   // rows carrying cat === this key). They sit after the last catalog product,
@@ -105,7 +105,9 @@ export default function CategoryBlock({ cat, item, rates, onQtyChange, onStockBa
   // poured volume ($2.59/m³ default) — same amber-ghost treatment.
   const surcharge = cat.key === "CONCRETE" ? autoConcreteSurcharge(item, rates) : null;
   const levy = cat.key === "CONCRETE" ? autoEnvironmentLevy(item, rates) : null;
-  const soil = cat.key === "OTHER ALLOWANCES" ? autoSoilRemoval(item, rates) : null; // follows the Excavation line, bulked
+  const soil = cat.key === "OTHER ALLOWANCES" ? autoSoilRemoval(item, rates) : null; // follows the Excavation line, bulked — only while the row's tick is on
+  // what the tick WOULD add (the dig bulked), whether it is on or off — the spoil is optional (6 Dec 2026)
+  const soilOffer = cat.key === "OTHER ALLOWANCES" ? soilRemovalOffer(item, rates) : null;
   // the BLINDING band's build-up is priced on THAT band (6 Nov 2026) — the CONCRETE "Blinding concrete" row shows no
   // auto figure any more; a figure typed on it is the estimator's own and overrides the band's build-up
   const blindAuto = cat.key === "CONCRETE" ? autoBlindingConcrete(item, rates) : null;
@@ -216,6 +218,15 @@ export default function CategoryBlock({ cat, item, rates, onQtyChange, onStockBa
                         >
                           auto — {minCartage.remainder} m³ remainder, {minCartage.qty} m³ short of {minCartage.threshold} m³
                         </span>
+                      )}
+                      {soilOffer && soilOffer.key === qKey && (
+                        <label className={`mt-0.5 flex items-center gap-1.5 text-[11px] leading-snug ${soilAutoOn(item) ? "text-amber-800" : "text-neutral-500"}`} data-testid="soil-auto" data-on={soilAutoOn(item) ? "true" : "false"}
+                          title={`Optional. Ticked, this row prices the spoil of the dig: ${soilOffer.excavationM3} m³ excavated + ${soilOffer.bulkingPct}% bulking = ${soilOffer.qty} m³ at ${money2(soilOffer.unitCost)}/m³ = ${money2(soilOffer.total)}. Unticked, nothing is added — or type the m³ carted in the Qty box.`}>
+                          <input type="checkbox" checked={soilAutoOn(item)} disabled={!onSoilAuto} onChange={(e) => onSoilAuto && onSoilAuto(e.target.checked)} data-testid="soil-auto-tick" />
+                          <span>{soilAutoOn(item)
+                            ? <>Spoil of the dig added — {soilOffer.excavationM3} m³ + {soilOffer.bulkingPct}% = <b>{soilOffer.qty} m³</b> ({money2(soilOffer.total)}). Untick to leave it out.</>
+                            : <>Not added. Tick to add the spoil of the dig — {soilOffer.excavationM3} m³ + {soilOffer.bulkingPct}% = {soilOffer.qty} m³ ({money2(soilOffer.total)}).</>}</span>
+                        </label>
                       )}
                       {isAutoSur && <span className="ml-1.5 text-[10px] font-semibold uppercase tracking-wide text-amber-700">auto — per m³ of concrete</span>}
                       {isAutoLevy && <span className="ml-1.5 text-[10px] font-semibold uppercase tracking-wide text-amber-700">auto — per m³ of concrete</span>}

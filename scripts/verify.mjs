@@ -2705,7 +2705,7 @@ check("LIVE handover prefill (Grady, 13 Oct 2026): the crew sheets follow the qu
   const u = HO.undoHandover(q7); assert.equal(u.handoverLive, false); assert.equal(u.handoverMode, "off"); assert.ok(!HO.handoverLiveOn(u)); assert.ok(u.handover.undoneAt);
   // ONE writer at a time (12 Nov 2026, 41 Wildcoast Road: a tab on a pre-9-Nov build and the current one re-planned a precast element at each other and wiped the figures being typed)
   {
-    assert.equal(HO.HANDOVER_RULES_VER, 2);
+    assert.equal(HO.HANDOVER_RULES_VER, 3);
     // the live pass stamps the rules version and stores the switch the way an older build reads as OFF
     assert.equal(q7.handover.rules, HO.HANDOVER_RULES_VER); assert.equal(q7.handoverLive, false); assert.equal(q7.handoverMode, "live"); assert.ok(HO.handoverLiveOn(q7) && HO.liveHandoverApplies({ ...q7, status: "Estimating" }));
     // …so a build from before the guard (it reads only `handoverLive !== false`) stands down on that copy
@@ -6796,6 +6796,113 @@ await checkAsync("The ALL-IN shotcrete wall rate under CONCRETE (Boma for Grady,
   // a concrete wall is untouched by any of it
   const cw = buildImportFromEstimate({ project: {}, lines: [{ ...estLine({}), category: "Concrete Wall / Core", element: "W1", elementId: "EL02", materialGroup: "Concrete", material: "N32 concrete", spec: "200mm", unit: "m³", finalQty: 5 }] });
   assert.equal(cw.quote.items[0].qtys[key], undefined);
+});
+
+await checkAsync("Spoil removal is OPTIONAL (Boma, 6 Dec 2026): a new element adds none until its tick is on; an element saved before the switch keeps the figure it was priced with", async () => {
+  const C = costingAll;
+  const HO = await import("../src/lib/handover.js");
+  const rates = C.defaultRates();
+  const type = catalogAll.ELEMENT_TYPES.find((t) => t.id === "strip_footing") || catalogAll.ELEMENT_TYPES.find((t) => /strip/i.test(t.name));
+  const excKey = rateKey("OTHER ALLOWANCES", "Excavation", "m3"), soilKey = rateKey("OTHER ALLOWANCES", "Soil removal", "m3");
+  const soilRate = (rates[soilKey] || {}).unitCost;
+  assert.ok(soilRate > 0, "Soil removal keeps its $/m³");
+  // going forward: a new element carries the switch OFF
+  const fresh = C.newElementItem(type);
+  assert.equal(fresh.soilAuto, false); assert.equal(C.soilAutoOn(fresh), false);
+  const dug = { ...fresh, qtys: { [excKey]: 20 } };
+  assert.equal(C.autoSoilRemoval(dug, rates), null, "nothing is added from the dig");
+  assert.equal(computeElementCost(dug, rates).categoryTotals["OTHER ALLOWANCES"] || 0, 0, "…and nothing is charged (Excavation itself is a quantity only)");
+  assert.equal(C.labourQuantities(dug, rates).soilRemovalM3, 0, "the crew sheet's Remove soil row has nothing to cart");
+  const offer = C.soilRemovalOffer(dug, rates);
+  assert.ok(offer && offer.qty === 23 && Math.abs(offer.total - 23 * soilRate) < 1e-9, "the tick states what it WOULD add: 20 m³ + 15% = 23 m³");
+  // ticked: the row follows the dig, as before
+  const on = C.soilAutoPatch(dug, true);
+  assert.equal(on.soilAuto, true); assert.notEqual(on, dug, "the patch never mutates the element");
+  assert.equal(C.autoSoilRemoval(on, rates).qty, 23);
+  assert.ok(Math.abs(computeElementCost(on, rates).categoryTotals["OTHER ALLOWANCES"] - 23 * soilRate) < 1e-9);
+  assert.equal(C.labourQuantities(on, rates).soilRemovalM3, 23);
+  assert.equal(C.autoSoilRemoval(C.soilAutoPatch(on, false), rates), null, "unticked again, it leaves");
+  // a typed figure is the estimator's own, whatever the tick says
+  const typed = { ...dug, qtys: { [excKey]: 20, [soilKey]: 30 } };
+  assert.equal(C.soilRemovalOffer(typed, rates), null); assert.equal(C.autoSoilRemoval(typed, rates), null);
+  assert.ok(Math.abs(computeElementCost(typed, rates).categoryTotals["OTHER ALLOWANCES"] - 30 * soilRate) < 1e-9);
+  // an element saved before the switch existed (no value): the figure it was priced with stands
+  const older = { ...dug }; delete older.soilAuto;
+  assert.equal(C.soilAutoOn(older), true);
+  assert.equal(C.autoSoilRemoval(older, rates).qty, 23, "a quote that went out never moves on its own");
+  // the handover: no spoil, no truck days; and its rules are bumped so a tab on an older build stands down
+  assert.equal(HO.HANDOVER_RULES_VER, 3);
+  const truckCells = (it) => HO.handoverPlan([it], rates).cells.filter((c) => c.itemId === it.id && c.key === "truck_day" && Number(c.value) > 0).length;
+  assert.equal(truckCells(dug), 0, "a new element with a dig and no spoil books no trucks");
+  assert.ok(truckCells(on) > 0, "ticked, the trucks attend the dig as before");
+  // the wiring: the tick on the row, the card's writer, every caller still on the ONE auto row
+  const cb = fs.readFileSync(new URL("../src/components/CategoryBlock.jsx", import.meta.url), "utf8");
+  assert.match(cb, /data-testid="soil-auto"/); assert.match(cb, /data-testid="soil-auto-tick"/);
+  assert.match(cb, /soilRemovalOffer\(item, rates\)/); assert.match(cb, /onSoilAuto && onSoilAuto\(e\.target\.checked\)/);
+  const ec = fs.readFileSync(new URL("../src/components/ElementCard.jsx", import.meta.url), "utf8");
+  assert.match(ec, /const setSoilAuto = \(on\) => patch\(\(it\) => stamp\(soilAutoPatch\(it, on\), "soil:auto"\)\)/);
+  assert.match(ec, /onSoilAuto=\{setSoilAuto\}/);
+  const src = fs.readFileSync(new URL("../src/lib/costing.js", import.meta.url), "utf8");
+  assert.match(src, /export function autoSoilRemoval\(item, rates\) \{\n  return soilAutoOn\(item\) \? soilRemovalOffer\(item, rates\) : null;/, "ONE auto row, gated by ONE reading");
+});
+
+check("The margin ladder is gone; the pie draws the margin register's own breakdown (Boma, 6 Dec 2026) — slices add up to the sell, by make-up and by part", () => {
+  const C = costingAll;
+  const rates = C.defaultRates();
+  const types = catalogAll.ELEMENT_TYPES;
+  const mk = (name, m3, extra = {}) => ({ ...C.newElementItem(types.find((t) => t.category === "FOUNDATIONS")), label: name, qtys: { [rateKey("CONCRETE", "32 mpa", "m3")]: m3 }, ...extra });
+  const subCat = catalogAll.FULL_CATALOG.find((c) => /SUB CONTRACTORS/.test(c.key));
+  const subP = subCat.products.find((p) => p.unit === "quote");
+  const subKey = rateKey(subCat.key, subP.name, subP.unit);
+  const a = mk("Strip footings", 40), b = mk("Pads", 10, { qtys: { [rateKey("CONCRETE", "32 mpa", "m3")]: 10, [subKey]: 1 }, rateOverrides: { [subKey]: { unitCost: 20000 } }, rowMargins: { [subKey]: 0.08 } });
+  const quote = { overheadPct: 0.08, contingencyPct: 0.05, marginPct: 0.25, items: [a, b] };
+  const reg = C.computeMarginRegister([a, b], rates, quote, "both");
+  const near = (x, y) => Math.abs(x - y) < 1e-6;
+  // make-up: five slices, in a fixed order, adding up to the register's sell
+  const mu = C.marginBreakdown(reg);
+  assert.deepEqual(mu.slices.map((x) => x.key), ["own-cost", "sub-cost", "oncosts", "own-margin", "sub-margin"]);
+  assert.ok(near(mu.slices.reduce((t, x) => t + x.value, 0), reg.totals.sell) && near(mu.total, reg.totals.sell), "the slices ARE the sell price");
+  assert.ok(near(mu.slices.reduce((t, x) => t + x.share, 0), 1));
+  const by = Object.fromEntries(mu.slices.map((x) => [x.key, x]));
+  assert.ok(near(by["own-cost"].value, reg.byClass.own.cost) && near(by["sub-cost"].value, 20000));
+  assert.ok(near(by.oncosts.value, reg.totals.loaded - reg.totals.cost), "overheads + contingency");
+  assert.ok(near(by["own-margin"].value, reg.byClass.own.sell - reg.byClass.own.loaded) && near(by["own-margin"].margin, 0.25));
+  assert.ok(near(by["sub-margin"].value, reg.byClass.sub.sell - reg.byClass.sub.loaded) && near(by["sub-margin"].margin, 0.08), "the piler's pass-through rate rides on its slice");
+  assert.ok(near(by["own-margin"].value + by["sub-margin"].value, reg.totals.sell - reg.totals.loaded), "the two margin slices are the whole margin");
+  // no subcontract quote, no on-costs: those slices are left out, never drawn at nothing
+  const plain = C.marginBreakdown(C.computeMarginRegister([a], rates, { overheadPct: 0, contingencyPct: 0, marginPct: 0.25 }, "both"));
+  assert.deepEqual(plain.slices.map((x) => x.key), ["own-cost", "own-margin"]); assert.ok(near(plain.slices[1].share, 0.25));
+  // by part: each element's sell; on a packaged project each package's, an unknown package under Unassigned
+  const parts = C.marginBreakdown(reg, { by: "parts" });
+  assert.deepEqual(parts.slices.map((x) => x.key), [`el:${reg.elements.slice().sort((x, y) => y.sell - x.sell)[0].id}`, `el:${reg.elements.slice().sort((x, y) => y.sell - x.sell)[1].id}`]);
+  assert.ok(near(parts.slices.reduce((t, x) => t + x.value, 0), reg.totals.sell));
+  const pq = { ...quote, packages: [{ id: "p1", name: "Main" }, { id: "p2", name: "Pool" }] };
+  const pa = { ...a, packageId: "p1" }, pb = { ...b, packageId: "p2" }, pc = { ...mk("Loose", 5), packageId: "gone" };
+  const preg = C.computeMarginRegister([pa, pb, pc], rates, pq, "both");
+  const pk = C.marginBreakdown(preg, { by: "parts", packages: pq.packages });
+  assert.deepEqual(pk.slices.map((x) => x.key).sort(), ["pkg:", "pkg:p1", "pkg:p2"]); assert.equal(pk.slices.find((x) => x.key === "pkg:").label, "Unassigned");
+  assert.ok(near(pk.slices.reduce((t, x) => t + x.value, 0), preg.totals.sell));
+  // more parts than hues: the rest fold into Other — a hue is never generated
+  const many = Array.from({ length: 11 }, (_, i) => mk(`E${i}`, 5 + i));
+  const mreg = C.computeMarginRegister(many, rates, quote, "both");
+  const mb = C.marginBreakdown(mreg, { by: "parts" });
+  assert.equal(mb.slices.length, C.MARGIN_PIE_MAX); assert.equal(mb.slices[mb.slices.length - 1].key, "other"); assert.match(mb.slices[mb.slices.length - 1].label, /Other \(4\)/);
+  assert.ok(near(mb.slices.reduce((t, x) => t + x.value, 0), mreg.totals.sell));
+  // nothing priced: no slices
+  assert.deepEqual(C.marginBreakdown(C.computeMarginRegister([], rates, quote, "both")).slices, []);
+  // the wiring: no ladder of rungs on the rail, the print or the exports; the project margin is still typed on the card
+  const qs = fs.readFileSync(new URL("../src/components/QuoteSummary.jsx", import.meta.url), "utf8");
+  assert.ok(!/Margin Ladder/.test(qs) && !/marginStepsAround\(pm\)/.test(qs), "the rail lists no rungs");
+  assert.match(qs, /<MarginPie reg=\{reg\} quote=\{quote\} \/>/); assert.match(qs, /data-testid="project-margin"/); assert.match(qs, /data-testid="project-markup"/); assert.match(qs, /data-testid="margin-blended"/);
+  const pie = fs.readFileSync(new URL("../src/components/MarginPie.jsx", import.meta.url), "utf8");
+  assert.match(pie, /marginBreakdown\(reg, \{ by, packages: pkgs \}\)/, "the pie draws the ONE breakdown and prices nothing itself");
+  assert.ok(!/computeElementCost|computeRowTotal|sellAtMargin/.test(pie));
+  const pr = fs.readFileSync(new URL("../src/components/PrintQuoteReport.jsx", import.meta.url), "utf8");
+  assert.ok(!/Margin Ladder/.test(pr)); assert.match(pr, /testId="print-margin-pie"/);
+  const ex = fs.readFileSync(new URL("../src/lib/exportQuote.js", import.meta.url), "utf8");
+  assert.ok(!/MARGIN LADDER/.test(ex) && !/marginStepsAround/.test(ex)); assert.match(ex, /MARGIN BREAKDOWN/);
+  const shell = fs.readFileSync(new URL("../portal/portal-shell.html", import.meta.url), "utf8");
+  assert.ok(!/settings-margin-steps/.test(shell), "Settings no longer asks for ladder rungs");
 });
 
 if (process.exitCode) {

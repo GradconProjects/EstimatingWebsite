@@ -492,7 +492,21 @@ export const isQuantityOnlyProduct = (p) => !!(p && p.quantityOnly);
 export const QUANTITY_ONLY_KEYS = new Set(FULL_CATALOG.flatMap((cat) => cat.products.filter(isQuantityOnlyProduct).map((p) => rateKey(cat.key, p.name, p.unit))));
 export const isQuantityOnlyKey = (key) => QUANTITY_ONLY_KEYS.has(key);
 export const EXCAVATION_PRODUCT_MATCH = /^excavation$/i;
+/**
+ * Spoil removal from the dig is OPTIONAL (Boma, 6 Dec 2026: "spoil removal should be optional going forward and not
+ * automatically added"). `item.soilAuto` is the element's switch — the tick on the OTHER ALLOWANCES "Soil removal" row:
+ * `false` = the row prices only what is typed on it; `true` = it follows the Excavation line, bulked. A NEW element is
+ * created with `false` (newElementItem), so nothing is added until it is ticked; an element saved before the switch
+ * existed carries no value and keeps the figure it was priced with (unset = on) — a quote that went out never moves on
+ * its own. `soilAutoOn(item)` is the ONE reading, `soilRemovalOffer` the ONE arithmetic (what the tick WOULD add) and
+ * `autoSoilRemoval` the ONE auto row every caller prices.
+ */
+export const soilAutoOn = (item) => !!item && item.soilAuto !== false;
+export const soilAutoPatch = (item, on) => ({ ...item, soilAuto: !!on });
 export function autoSoilRemoval(item, rates) {
+  return soilAutoOn(item) ? soilRemovalOffer(item, rates) : null;
+}
+export function soilRemovalOffer(item, rates) {
   const cat = FULL_CATALOG.find((c) => c.key === "OTHER ALLOWANCES");
   const soil = cat && cat.products.find((p) => SOIL_REMOVAL_PRODUCT_MATCH.test(productName(p)));
   const exc = cat && cat.products.find((p) => EXCAVATION_PRODUCT_MATCH.test(productName(p)));
@@ -544,6 +558,7 @@ export function newElementItem(type) {
     description: "", // free-text spec notes ("R2.5 XPS insulation under slab", etc.)
     markups: [], // [{id, name, type, rotation, path}] — markup drawings in the gradcon-files bucket (lib/markupStore.js); dataURL only while in flight
     labourAuto: true, // crew days auto-derived from quantities (rate-of-work); typed cells override
+    soilAuto: false, // spoil removal is NOT added from the Excavation line unless the Soil removal row's tick says so (6 Dec 2026)
     labourVer: 2, // crew-engine era marker — elements without it get their labour cells cleared once (see ElementCard), so values baked in by the old write-in prefill can't shadow the live engine
     qtys: {}, // rateKey(category, product, unit) -> number
     tasks: LABOUR_TEMPLATES[type.labour].map((name) => ({ id: uid(), name, qtys: {} })), // qtys: resourceKey -> number
@@ -1572,7 +1587,55 @@ export function computeMarginRegister(items, rates, quote, projectScope) {
     totals: { cost, loaded, sell, sellIncGst: sell * (1 + getGstRate()), blended: sell > 0 ? 1 - loaded / sell : pm },
   };
 }
-/** The ladder's rungs with the project margin among them (so a typed 22% has its own highlighted row). */
+/**
+ * The margin breakdown behind the Quote Summary's pie (Boma, 6 Dec 2026: "remove the old margin ladder but rather make a
+ * pie chart from the new margin breakdown"). A READING of the register, never a second pricing — the slices add up to
+ * the register's sell (ex GST):
+ *   "makeup"  what the price is made of: own-work direct cost, subcontract quotes at cost, on-costs (overheads +
+ *             contingency = loaded − cost), margin on own work, margin on the subcontract quotes;
+ *   "parts"   who carries it: the sell of each package (a packaged project) or each element, largest first, at most
+ *             MARGIN_PIE_MAX slices with the rest folded into "Other" (a hue is never generated or reused).
+ * A slice of nothing is left out. Every slice: {key, label, value, share, cost, margin}.
+ */
+export const MARGIN_PIE_MAX = 8;
+export function marginBreakdown(reg, { by = "makeup", packages = [] } = {}) {
+  const r = reg || {};
+  const total = (r.totals && r.totals.sell) || 0;
+  const done = (list) => {
+    const kept = list.filter((x) => x.value > 0.005);
+    return { by, total, slices: kept.map((x) => ({ ...x, share: total > 0 ? x.value / total : 0 })) };
+  };
+  if (!(total > 0)) return { by, total: 0, slices: [] };
+  if (by === "parts") {
+    const els = r.elements || [];
+    const named = new Map((packages || []).map((p) => [p.id, p.name || "Package"]));
+    const groups = new Map();
+    els.forEach((e) => {
+      const usePkg = named.size > 0;
+      const key = usePkg ? (named.has(e.packageId) ? `pkg:${e.packageId}` : "pkg:") : `el:${e.id}`;
+      const label = usePkg ? (named.get(e.packageId) || "Unassigned") : (e.label || "Element");
+      const g = groups.get(key) || { key, label, value: 0, cost: 0, loaded: 0 };
+      g.value += e.sell || 0; g.cost += e.cost || 0; g.loaded += e.loaded || 0;
+      groups.set(key, g);
+    });
+    let list = Array.from(groups.values()).sort((a, b) => b.value - a.value);
+    if (list.length > MARGIN_PIE_MAX) {
+      const rest = list.slice(MARGIN_PIE_MAX - 1);
+      list = list.slice(0, MARGIN_PIE_MAX - 1).concat([{ key: "other", label: `Other (${rest.length})`, value: rest.reduce((t, x) => t + x.value, 0), cost: rest.reduce((t, x) => t + x.cost, 0), loaded: rest.reduce((t, x) => t + x.loaded, 0) }]);
+    }
+    return done(list.map((g) => ({ key: g.key, label: g.label, value: g.value, cost: g.cost, margin: g.value > 0 ? 1 - g.loaded / g.value : null })));
+  }
+  const own = (r.byClass && r.byClass.own) || { cost: 0, loaded: 0, sell: 0 };
+  const sub = (r.byClass && r.byClass.sub) || { cost: 0, loaded: 0, sell: 0 };
+  return done([
+    { key: "own-cost", label: "Own work — direct cost", value: own.cost, cost: own.cost, margin: null },
+    { key: "sub-cost", label: "Subcontract quotes — at cost", value: sub.cost, cost: sub.cost, margin: null },
+    { key: "oncosts", label: "Overheads & contingency", value: (own.loaded - own.cost) + (sub.loaded - sub.cost), cost: 0, margin: null },
+    { key: "own-margin", label: "Margin on own work", value: own.sell - own.loaded, cost: 0, margin: own.margin },
+    { key: "sub-margin", label: "Margin on subcontract quotes", value: sub.sell - sub.loaded, cost: 0, margin: sub.margin },
+  ]);
+}
+/** The ladder's rungs with the project margin among them — the rail no longer lists rungs (6 Dec 2026); kept for a caller that wants them. */
 /** Markup on COST ↔ margin on SELL (rule 4): a 33.3% markup is a 25% margin. Typed either way, stored as the margin. */
 export function markupFromMargin(margin) { const m = Number(margin) || 0; return m < 1 ? m / (1 - m) : 0; }
 export function marginFromMarkup(markup) { const k = Number(markup); return Number.isFinite(k) && k >= 0 ? k / (1 + k) : null; }

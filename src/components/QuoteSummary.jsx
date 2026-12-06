@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
 import { CATEGORY_ORDER, SECTION_ORDER } from "../data/catalog.js";
 import { isDone } from "../lib/workTrail.js";
-import { computeElementCost, computeGrandTotal, computeExcludedTotals, computeProvisionalTotals, isProvisional, computeMarginLadder, money, money2, getDefaultMargin, scopeLabel, computeMarginRegister, inheritedMargin, projectMargin, pinnedMargin, marginStepsAround, elementMargin, markupFromMargin, marginFromMarkup } from "../lib/costing.js";
+import { computeElementCost, computeGrandTotal, computeExcludedTotals, computeProvisionalTotals, isProvisional, computeMarginLadder, money, money2, getDefaultMargin, scopeLabel, computeMarginRegister, inheritedMargin, projectMargin, pinnedMargin, elementMargin, markupFromMargin, marginFromMarkup } from "../lib/costing.js";
 import { NumInput, PctInput } from "./atoms.jsx";
+import MarginPie from "./MarginPie.jsx";
 import { itemsByStage, stageColour } from "../lib/elementStages.js";
 import { itemsByPackage, hasPackages, computePackageTotals, packageName, packageColour, inkFor, packageList, itemsInPackages } from "../lib/packages.js";
 
@@ -48,10 +49,12 @@ export default function QuoteSummary({
   const excluded = useMemo(() => computeExcludedTotals(summaryItems, rates, scope), [summaryItems, rates, scope]);
   const leftOut = useMemo(() => (hasPkgs ? itemsByPackage(quote || {}, items).filter((g) => g.pkg && !isPkgIn(g.pkg.id)).map((g) => packageName(g.pkg)) : []), [hasPkgs, quote, items, excludedPackages]); // eslint-disable-line react-hooks/exhaustive-deps
   const projectScope = scope && scope !== "both" ? scope : "both";
+  // the on-cost subtotal, and what every line at the project margin alone sells for (no rungs any more — 6 Dec 2026)
   const { subtotal, rows } = useMemo(
-    () => computeMarginLadder(grandTotal, overheadPct, contingencyPct, gfa, marginStepsAround(pm)),
+    () => computeMarginLadder(grandTotal, overheadPct, contingencyPct, gfa, [pm]),
     [grandTotal, overheadPct, contingencyPct, gfa, pm]
   );
+  const atProject = rows[0] || null;
 
   // one element row (its cost, then its margin rows): the same under a type section and under a stage
   const renderRow = (r) => (
@@ -181,7 +184,7 @@ export default function QuoteSummary({
         </div>
         {leftOut.length > 0 && (
           <div className="px-4 py-1.5 text-[11px] text-neutral-600 bg-neutral-50 border-t border-neutral-200" data-testid="summary-packages-excluded">
-            Left out of this summary: {leftOut.join(", ")} — tick a package above to put it back. The ladder and the register below follow this choice; nothing on the quote changes.
+            Left out of this summary: {leftOut.join(", ")} — tick a package above to put it back. The margin card and the register below follow this choice; nothing on the quote changes.
           </div>
         )}
         {provisional.count > 0 && (
@@ -214,56 +217,46 @@ export default function QuoteSummary({
 
       <div className="rounded-xl border border-neutral-200 bg-white shadow-sm overflow-hidden">
         <div data-band="summary" className="bg-neutral-900 text-white px-4 py-2 text-xs font-semibold uppercase tracking-wide">
-          Margin Ladder
+          Margin
         </div>
-        <table className="w-full text-[12px]">
-          <thead>
-            <tr className="bg-neutral-50 text-neutral-500 text-[10px] uppercase tracking-wide">
-              <th className="text-left px-3 py-1.5 font-medium">Margin</th>
-              <th className="text-right px-2 py-1.5 font-medium" title="What you add to COST to land the margin on the left. They are not the same number — a 25% margin needs 33.3% on cost.">= Markup on cost</th>
-              <th className="text-right px-2 py-1.5 font-medium">Sell (ex GST)</th>
-              <th className="text-right px-2 py-1.5 font-medium">Sell (inc GST)</th>
-              <th className="text-right px-3 py-1.5 font-medium">$/m² GFA</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row) => {
-              const isProject = Math.abs(row.margin - pm) < 1e-9;
-              return (
-                <tr key={row.margin} className={`border-t border-neutral-100 ${isProject ? "bg-emerald-50" : ""}`}>
-                  <td className="px-3 py-1 font-medium text-neutral-700">
-                    {isProject && setProjectMargin ? (
-                      <span className="flex items-center gap-1" data-testid="project-margin">
-                        <PctInput value={pm} onChange={(v) => setProjectMargin(v)} className="!w-16 !py-0.5" title="The project margin — every element follows it unless pinned at its own rate" />
-                        {pinnedMargin(quote && quote.marginPct) != null && (
-                          <button type="button" className="text-[11px] text-neutral-400 hover:text-neutral-700" title={`Back to the Settings default ${pctLabel(getDefaultMargin())}`} onClick={() => setProjectMargin(undefined)} data-testid="project-margin-reset">↺</button>
-                        )}
-                      </span>
-                    ) : pctLabel(row.margin)}
-                  </td>
-                  <td className="px-2 py-1 text-right font-mono tabular-nums text-neutral-500">
-                    {isProject && setProjectMargin ? (
-                      <PctInput value={markupFromMargin(pm)} max={900} onChange={(v) => setProjectMargin(v === undefined ? undefined : marginFromMarkup(v))} className="!w-16 !py-0.5" title="Markup on COST — typing here sets the margin on the left (margin = markup ÷ (1 + markup))" data-testid="project-markup" />
-                    ) : `${(row.markupOnCost * 100).toFixed(1)}%`}
-                  </td>
-                  <td className="px-2 py-1 text-right font-mono tabular-nums">{money(row.sellExGst)}</td>
-                  <td className="px-2 py-1 text-right font-mono tabular-nums">{money(row.sellIncGst)}</td>
-                  <td className="px-3 py-1 text-right font-mono tabular-nums">
-                    {row.perM2 > 0 ? money2(row.perM2) : "—"}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+        {/* The ladder of rungs is gone (Boma, 6 Dec 2026): ONE project margin, typed here as a margin on the sell price
+            or as a markup on cost, the sell it gives, and the breakdown drawn as a pie from the margin register. */}
+        <div className="px-3 py-2 space-y-1.5 text-[13px]" data-testid="margin-card">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <span className="text-neutral-600" title="Every element follows it unless pinned at its own rate. Margin is on the SELL price.">Project margin</span>
+            <span className="flex items-center gap-1.5">
+              {setProjectMargin ? (
+                <span className="flex items-center gap-1" data-testid="project-margin">
+                  <PctInput value={pm} onChange={(v) => setProjectMargin(v)} className="!w-16 !py-0.5" title="The project margin — every element follows it unless pinned at its own rate" />
+                  {pinnedMargin(quote && quote.marginPct) != null && (
+                    <button type="button" className="text-[11px] text-neutral-400 hover:text-neutral-700" title={`Back to the Settings default ${pctLabel(getDefaultMargin())}`} onClick={() => setProjectMargin(undefined)} data-testid="project-margin-reset">↺</button>
+                  )}
+                </span>
+              ) : <b>{pctLabel(pm)}</b>}
+              <span className="text-[11px] text-neutral-400" title="What you add to COST to land that margin. They are not the same number — a 25% margin needs 33.3% on cost.">= markup on cost</span>
+              {setProjectMargin
+                ? <PctInput value={markupFromMargin(pm)} max={900} onChange={(v) => setProjectMargin(v === undefined ? undefined : marginFromMarkup(v))} className="!w-16 !py-0.5" title="Markup on COST — typing here sets the margin on the left (margin = markup ÷ (1 + markup))" data-testid="project-markup" />
+                : <span className="font-mono tabular-nums">{(markupFromMargin(pm) * 100).toFixed(1)}%</span>}
+            </span>
+          </div>
+          <div className="grid grid-cols-3 gap-2 pt-1 border-t border-neutral-100">
+            {[["Sell (ex GST)", money(reg.totals.sell), "margin-sell-ex"], ["Sell (inc GST)", money(reg.totals.sellIncGst), "margin-sell-inc"], ["$/m² GFA", Number(gfa) > 0 && reg.totals.sell > 0 ? money2(reg.totals.sell / Number(gfa)) : "—", "margin-sell-m2"]].map(([label, value, tid]) => (
+              <div key={tid}>
+                <div className="text-[10px] uppercase tracking-wide text-neutral-500">{label}</div>
+                <div className="font-mono tabular-nums font-semibold text-neutral-900" data-testid={tid}>{value}</div>
+              </div>
+            ))}
+          </div>
+        </div>
         <div className="px-3 py-2 border-t border-neutral-100 text-[12px] flex items-center justify-between gap-2" data-testid="margin-blended">
           <span className="text-neutral-600">
             {reg.pinned > 0
               ? <>With the per-line margins ({reg.pinned} pinned) · blended <b>{pctLabel(reg.totals.blended)}</b></>
               : <>Every line at the project margin {pctLabel(pm)}</>}
           </span>
-          <span className="font-mono tabular-nums font-semibold">{money(reg.totals.sell)} <span className="text-neutral-400 font-normal">ex GST</span></span>
+          <span className="font-mono tabular-nums text-neutral-500" title="What every line at the project margin alone would sell for">{reg.pinned > 0 && atProject ? <>all at {pctLabel(pm)}: {money(atProject.sellExGst)}</> : null}</span>
         </div>
+        <MarginPie reg={reg} quote={quote} />
         {requestAdvice && setProjectMargin && items.length > 0 && (
           <MarginAdvice requestAdvice={requestAdvice} current={pm} onUse={(m) => setProjectMargin(m)} />
         )}
@@ -272,7 +265,7 @@ export default function QuoteSummary({
   );
 }
 
-/** The AI's suggestion under the ladder: advice with its reasons, applied only by Use. */
+/** The AI's suggestion under the margin card: advice with its reasons, applied only by Use. */
 function MarginAdvice({ requestAdvice, current, onUse }) {
   const [state, setState] = useState({ busy: false, advice: null, error: null });
   const ask = async () => {

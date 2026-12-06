@@ -12,14 +12,14 @@
  *   spreadsheet library added to the bundle. Covers every section
  *   QuoteSummary.jsx shows on screen (item breakdown incl. elements with no
  *   quantities entered yet, per-category subtotal, Grand Total, GFA &
- *   On-Costs, Margin Ladder with the default margin highlighted), not just
+ *   On-Costs, the project margin row and the margin breakdown), not just
  *   the lines PrintQuoteReport.jsx prints.
  * - buildQuoteCsv: a plain-text CSV of the same content, used as the
  *   text/plain clipboard fallback in ExportExcelModal (a paste target that
  *   can't accept the HTML clipboard format still gets usable text).
  */
 import { FULL_CATALOG, RESOURCE_COLS, CATEGORY_ORDER, SECTION_ORDER } from "../data/catalog.js";
-import { computeElementCost, computeGrandTotal, computeMarginLadder, computeMarginRegister, projectMargin, marginStepsAround, rateKey, rowRate, computeRowTotal, rowContext, getDefaultMargin, getMarginSteps, additionalRowsFor, additionalRowTotal, autoSoilRemoval, autoBlindingConcrete, autoMinimumCartage, autoConcreteSurcharge, autoEnvironmentLevy, autoSpecialistFees, categoryAppliesTo, elementScope, categoryChargedUnder, scopeLabel, isBlindingProduct, blindingIncluded, catalogRate, rowUnit, stockNote } from "./costing.js";
+import { computeElementCost, computeGrandTotal, computeMarginLadder, computeMarginRegister, projectMargin, marginBreakdown, rateKey, rowRate, computeRowTotal, rowContext, getDefaultMargin, getMarginSteps, additionalRowsFor, additionalRowTotal, autoSoilRemoval, autoBlindingConcrete, autoMinimumCartage, autoConcreteSurcharge, autoEnvironmentLevy, autoSpecialistFees, categoryAppliesTo, elementScope, categoryChargedUnder, scopeLabel, isBlindingProduct, blindingIncluded, catalogRate, rowUnit, stockNote } from "./costing.js";
 import { packageLabelFor, hasPackages, computePackageTotals } from "./packages.js";
 import { GRADCON_LOGO_DATA_URI } from "./logo.js";
 
@@ -164,9 +164,7 @@ export function buildQuoteExcelHtml(quote, items, rates, categoryOrder = CATEGOR
   const pkgTotals = hasPackages(quote) ? computePackageTotals(quote, items, rates, quote.scope) : [];
   const grandTotal = computeGrandTotal(items, rates, quote.scope);
   const pm = projectMargin(quote);
-  const { subtotal, rows: marginRows } = computeMarginLadder(
-    grandTotal, quote.overheadPct, quote.contingencyPct, quote.gfa, marginStepsAround(pm)
-  );
+  const { subtotal } = computeMarginLadder(grandTotal, quote.overheadPct, quote.contingencyPct, quote.gfa, [pm]);
   const reg = computeMarginRegister(items, rates, quote, quote.scope);
   const pctStr = (f) => `${Math.round((Number(f) || 0) * 1000) / 10}%`;
 
@@ -262,16 +260,24 @@ ${summaryRows.join("\n")}
     + td("Sell (inc GST)", { bold: true, bg: COLORS.navy, color: COLORS.navyText, align: "right" })
     + td("$/m² GFA", { bold: true, bg: COLORS.navy, color: COLORS.navyText, align: "right" })
   ));
-  marginRows.forEach((r) => {
-    const isDefault = Math.abs(r.margin - pm) < 1e-9;
-    const bg = isDefault ? COLORS.defaultMargin : undefined;
+  // ONE row — the project margin and the sell the quote's own margins give (the ladder of rungs is gone, 6 Dec 2026)
+  {
+    const bg = COLORS.defaultMargin;
+    const perM2 = Number(quote.gfa) > 0 && reg.totals.sell > 0 ? reg.totals.sell / Number(quote.gfa) : 0;
     marginRowsHtml.push(tr(
-      td(`${pctStr(r.margin)}${isDefault ? " (project margin)" : ""}`, { bold: isDefault, bg })
-      + td(r.sellExGst.toFixed(2), { align: "right", bg, numeric: true })
-      + td(r.sellIncGst.toFixed(2), { align: "right", bg, numeric: true })
-      + td(r.perM2 > 0 ? r.perM2.toFixed(2) : "", { align: "right", bg, numeric: r.perM2 > 0 })
+      td(`${pctStr(pm)} (project margin)${reg.pinned > 0 ? ` · blended ${pctStr(reg.totals.blended)}` : ""}`, { bold: true, bg })
+      + td(reg.totals.sell.toFixed(2), { align: "right", bg, numeric: true })
+      + td(reg.totals.sellIncGst.toFixed(2), { align: "right", bg, numeric: true })
+      + td(perM2 > 0 ? perM2.toFixed(2) : "", { align: "right", bg, numeric: perM2 > 0 })
     ));
-  });
+    // the margin breakdown the Quote Summary draws as a pie (lib/costing.js marginBreakdown)
+    const bd = marginBreakdown(reg);
+    if (bd.slices.length) {
+      marginRowsHtml.push(tr(td("", {}) + td("", {}) + td("", {}) + td("", {})));
+      marginRowsHtml.push(tr(td("Margin breakdown — where the sell price goes", { bold: true, bg: COLORS.navy, color: COLORS.navyText }) + td("Amount (ex GST)", { bold: true, bg: COLORS.navy, color: COLORS.navyText, align: "right" }) + td("Share of sell", { bold: true, bg: COLORS.navy, color: COLORS.navyText, align: "right" }) + td("", { bg: COLORS.navy })));
+      bd.slices.forEach((x) => marginRowsHtml.push(tr(td(esc(x.label), {}) + td(x.value.toFixed(2), { align: "right", numeric: true }) + td(pctStr(x.share), { align: "right" }) + td("", {}))));
+    }
+  }
   // the margin register: every line at its own rate (lib/costing.js computeMarginRegister)
   if (reg.lines.length) {
     marginRowsHtml.push(tr(td("", {}) + td("", {}) + td("", {}) + td("", {})));
@@ -390,18 +396,25 @@ export function buildQuoteCsv(quote, items, rates, categoryOrder = CATEGORY_ORDE
   lines.push(csvRow("", "", "", "GRAND TOTAL (EX GST)", "", "", "", grandTotal.toFixed(2)));
 
   const pm = projectMargin(quote);
-  const { subtotal, rows } = computeMarginLadder(
-    grandTotal, quote.overheadPct, quote.contingencyPct, quote.gfa, marginStepsAround(pm)
-  );
+  const { subtotal } = computeMarginLadder(grandTotal, quote.overheadPct, quote.contingencyPct, quote.gfa, [pm]);
   lines.push(csvRow("", "", "", "Subtotal (+ Overheads + Contingency)", "", "", "", subtotal.toFixed(2)));
 
-  lines.push("");
-  lines.push(csvRow("MARGIN LADDER"));
-  lines.push(csvRow("Margin", "Sell (ex GST)", "Sell (inc GST)", "$/m² GFA"));
-  rows.forEach((r) => {
-    lines.push(csvRow(`${Math.round(r.margin * 1000) / 10}%${Math.abs(r.margin - pm) < 1e-9 ? " (project margin)" : ""}`, r.sellExGst.toFixed(2), r.sellIncGst.toFixed(2), r.perM2 > 0 ? r.perM2.toFixed(2) : ""));
-  });
   const reg = computeMarginRegister(items, rates, quote, quote.scope);
+  {
+    // ONE row — the project margin and the sell the quote's own margins give (the ladder of rungs is gone, 6 Dec 2026)
+    const perM2 = Number(quote.gfa) > 0 && reg.totals.sell > 0 ? reg.totals.sell / Number(quote.gfa) : 0;
+    lines.push("");
+    lines.push(csvRow("MARGIN"));
+    lines.push(csvRow("Project margin", "Blended", "Sell (ex GST)", "Sell (inc GST)", "$/m² GFA"));
+    lines.push(csvRow(`${Math.round(pm * 1000) / 10}%`, `${Math.round(reg.totals.blended * 1000) / 10}%`, reg.totals.sell.toFixed(2), reg.totals.sellIncGst.toFixed(2), perM2 > 0 ? perM2.toFixed(2) : ""));
+    const bd = marginBreakdown(reg);
+    if (bd.slices.length) {
+      lines.push("");
+      lines.push(csvRow("MARGIN BREAKDOWN — where the sell price goes"));
+      lines.push(csvRow("Part", "Amount (ex GST)", "Share of sell"));
+      bd.slices.forEach((x) => lines.push(csvRow(x.label, x.value.toFixed(2), `${Math.round(x.share * 1000) / 10}%`)));
+    }
+  }
   if (reg.lines.length) {
     lines.push("");
     lines.push(csvRow("MARGIN REGISTER", `overall ${Math.round(pm * 1000) / 10}%`, `blended ${Math.round(reg.totals.blended * 1000) / 10}%`, `${reg.pinned} pinned`));

@@ -668,7 +668,7 @@
         </svg>
       </span>
       <h2>Quotes</h2>
-      <p>Every project's pricing in one dashboard — materials, reinforcement, formwork and labour roll up live into a margin ladder with GST.</p>
+      <p>Every project's pricing in one dashboard — materials, reinforcement, formwork and labour roll up live into a margin breakdown with GST.</p>
       <span class="cta">Open Quotes <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
     </button>
 
@@ -881,12 +881,7 @@
       <div class="field">
         <label for="settings-margin">Default margin (%) — the agreed house rate</label>
         <input id="settings-margin" type="number" min="0" max="90" step="1" placeholder="25">
-        <div class="hint">The rung the Quote Summary highlights, and the rate the Dashboard totals, $/m² and the External &amp; Tender quotes are all struck at. Margin is on the <b>sell price</b>, not a markup on cost — <span id="settings-margin-equiv">25% margin = 33.3% markup on cost</span>. Leave blank for the built-in <b>25%</b>.</div>
-      </div>
-      <div class="field">
-        <label for="settings-margin-steps">Margin ladder rungs (%, comma separated)</label>
-        <input id="settings-margin-steps" type="text" placeholder="10,15,20,25,30,35,40">
-        <div class="hint">Which rungs the ladder shows. Type any list you like — <b>15,25,35</b> for three, or <b>20,22.5,25</b> to price finer. The default margin above is always included so the highlighted row exists. Blank restores <b>10,15,20,25,30,35,40</b>.</div>
+        <div class="hint">The project margin a new quote starts on, and the rate the Dashboard totals, $/m² and the External &amp; Tender quotes are all struck at. Margin is on the <b>sell price</b>, not a markup on cost — <span id="settings-margin-equiv">25% margin = 33.3% markup on cost</span>. Leave blank for the built-in <b>25%</b>.</div>
       </div>
       <div class="field">
         <label for="settings-overheads">Overheads (%) — new projects</label>
@@ -897,7 +892,7 @@
         <input id="settings-contingency" type="number" min="0" max="50" step="0.5" placeholder="5">
       </div>
     </div>
-    <p class="settings-note">Decimal places apply to per-line amounts (headline totals stay whole dollars). Margin/GST take effect everywhere the margin ladder is computed — Quote Summary, Dashboard, print &amp; Excel exports. Overheads/contingency seed new projects only; existing projects keep their own values.</p>
+    <p class="settings-note">Decimal places apply to per-line amounts (headline totals stay whole dollars). Margin/GST take effect everywhere a sell price is computed — Quote Summary, Dashboard, print &amp; Excel exports. Overheads/contingency seed new projects only; existing projects keep their own values.</p>
 
     <div class="settings-section">Quotes — workflow</div>
     <div class="settings-grid">
@@ -1537,8 +1532,6 @@
     document.getElementById('settings-hero').checked = prefs.showHero !== false;
     document.getElementById('settings-est-lapon').checked = prefs.estLapDefaultOn === true;
     document.getElementById('settings-decimals').value = (prefs.moneyDecimals !== undefined ? prefs.moneyDecimals : 2);
-    // Text-backed: a comma-separated ladder, blank = the built-in rungs.
-    document.getElementById('settings-margin-steps').value = (typeof prefs.marginStepsPct === 'string' ? prefs.marginStepsPct : '');
     syncMarginEquiv();
     NUM_FIELDS.forEach(function(f){
       document.getElementById(f[0]).value = (typeof prefs[f[1]] === 'number' && isFinite(prefs[f[1]])) ? prefs[f[1]] : '';
@@ -1580,8 +1573,6 @@
     prefs.showHero = document.getElementById('settings-hero').checked;
     prefs.estLapDefaultOn = document.getElementById('settings-est-lapon').checked;
     prefs.moneyDecimals = parseInt(document.getElementById('settings-decimals').value, 10);
-    var ladder = document.getElementById('settings-margin-steps').value.trim();
-    if (ladder) { prefs.marginStepsPct = ladder; } else { delete prefs.marginStepsPct; }
     NUM_FIELDS.forEach(function(f){
       var raw = document.getElementById(f[0]).value;
       if(raw === '' || raw === null){ delete prefs[f[1]]; }
@@ -1663,7 +1654,7 @@
   // navigation in most browsers, so the app never remounts and never picks
   // up the freshly-written estimate export from localStorage.
   var APP_LABELS = {
-    quotes: '<b>Quotes</b> — pricing &amp; margin ladder',
+    quotes: '<b>Quotes</b> — pricing &amp; margins',
     estimates: '<b>Estimates</b> — element takeoff engine',
     costplanner: '<b>GRADCON Cost Planner</b> — cost planning dashboard',
     rateslibrary: '<b>Rates Library</b> — established rates, one source of truth',

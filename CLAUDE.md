@@ -572,7 +572,29 @@ safety net silently. Keep all cost arithmetic in `lib/costing.js`.
   typed on it; a typed Qty takes the row manual, exactly like the Holcim fee
   rows, and `computeElementCost`, `CategoryBlock` (amber placeholder),
   `PrintQuoteReport` and `exportQuote` all call it; `labourQuantities` reads
-  the auto figure for the Remove soil row's Qty. The live handover
+  the auto figure for the Remove soil row's Qty. **The spoil is OPTIONAL**
+  (Boma, 6 Dec 2026: "spoil removal should be optional going forward and not
+  automatically added"): `item.soilAuto` is the element's switch — the tick on
+  the Soil removal row (`soil-auto` / `soil-auto-tick`, shown whenever the
+  Excavation line carries a figure and the row is blank; it states what
+  ticking adds: "20 m³ + 15% = 23 m³ ($…)"), written by `ElementCard`'s
+  `setSoilAuto` through `soilAutoPatch` and stamped on the trail. A NEW
+  element is created with `soilAuto: false` (`newElementItem` — the Add bar,
+  the Estimates bridge and a custom line all go through it), so nothing is
+  added, charged or carted until it is ticked; an element saved BEFORE the
+  switch carries no value and keeps the figure it was priced with (unset = on,
+  untick to drop it) — a quote that went out never moves on its own.
+  `soilAutoOn(item)` is the ONE reading, `soilRemovalOffer(item, rates)` the
+  ONE arithmetic (what the tick would add) and `autoSoilRemoval` = the offer
+  only while the switch is on, so every caller follows without a second test;
+  a typed Qty is the estimator's own whatever the tick says. A spoil m³ the
+  Estimates takeoff MEASURED still lands on the row as a typed figure (the
+  bridge is unchanged). `HANDOVER_RULES_VER` is 3 for it: with no spoil the
+  live handover books no truck days, and a tab on an older build stands down
+  rather than writing them back. `verify.mjs` covers the new element, the
+  tick, the typed figure, the older element, the trucks and the wiring;
+  `test-margin-pie-soil.mjs` proves the tick off / on / off, the typed figure,
+  an older element left as it was and nothing written on open. The live handover
   (`handover.js`) runs its excavate band on the DUG m³ when the Excavation
   line is typed (else on the concrete, as fitted — the "Handover: excavator
   & bobcat" rates read "m³ dug, else concrete"), fills excavator / bobcat
@@ -1030,7 +1052,7 @@ other margins should be entered in a new row under the element rows". Rules:
 
 1. **Three levels, every one a FRACTION, blank = inherit the one above**
    (`lib/costing.js`, verify-covered): `quote.marginPct` — the PROJECT margin,
-   typed on the ladder's highlighted rung (`PctInput` in `atoms.jsx` is the
+   typed on the Quote Summary's Margin card (`PctInput` in `atoms.jsx` is the
    ONE "type 25 for 25%" conversion; blank = the Settings default,
    `getDefaultMargin()`, so nothing saved before this re-prices);
    `item.marginPct` — an element pinned at its own rate (the "Margin" row
@@ -1065,14 +1087,44 @@ other margins should be entered in a new row under the element rows". Rules:
    cost, loaded cost, rate (editable in place — it writes onto the element or
    the quote row, never kept twice), source (project / element · pinned / row
    · pinned), sell ex and inc GST, the own-work and subcontract subtotals,
-   the blended rate and the **overall rate** box, which IS the ladder's
+   the blended rate and the **overall rate** box, which IS the Margin card's
    project margin. The print report carries the same table
-   (`print-margin-register`) and both exports append it after the ladder.
-4. **The ladder centres on the project margin** (`marginStepsAround(pm)` adds
-   the typed rung to the Settings steps; the highlighted rung holds the
-   input and a ↺ back to the default) and the strip under it states the sell
-   at the per-line margins with the blended rate and the pinned count
-   (`margin-blended`). **The markup is typed too** (Grady, 1 Nov 2026: "i want
+   (`print-margin-register`) and both exports append it after the margin row.
+4. **There is no margin ladder — ONE project margin, and a PIE of the margin
+   breakdown** (Boma, 6 Dec 2026: "lets remove the old margin ladder but
+   rather make a pie chart from the new margin breakdown"). The Quote
+   Summary's **Margin** card (`margin-card`) carries the project margin
+   (`project-margin`, ↺ `project-margin-reset` back to the Settings default),
+   its markup on cost (`project-markup`), the sell the quote's OWN margins give
+   — ex GST, inc GST and per m² of GFA (`margin-sell-ex` / `-inc` / `-m2`, the
+   register's totals, never a rung) — and the strip (`margin-blended`: the
+   pinned count and blended rate, with "all at N%" = what the project margin
+   alone would give, `computeMarginLadder(…, [pm])`). Under it `MarginPie.jsx`
+   (`margin-pie`) DRAWS `marginBreakdown(reg, {by, packages})` (`costing.js`,
+   pure, verify-covered) and prices nothing itself, so the slices always add
+   up to the register's sell: **"Cost & margin"** (`by: "makeup"` — own work
+   direct cost, subcontract quotes at cost, overheads & contingency = loaded −
+   cost, margin on own work, margin on the subcontract quotes; a slice of
+   nothing is left out) and **"By element / By package"** (`by: "parts"` —
+   each element's sell, or each package's in the package's own colour, largest
+   first, at most `MARGIN_PIE_MAX` = 8 with the rest folded into "Other (N)" —
+   a hue is never generated). The legend under the pie is its table view
+   (`margin-pie-row`: label, the slice's margin rate where it has one, $ and
+   share; `margin-pie-total` = the sell) and hovering a slice names it
+   (`margin-pie-hover`); colours are fixed per slice KEY (`PIE_COLOURS`, the
+   validated categorical order), never by size. The print report prints ONE
+   Margin row and the pie (`print-margin`, `print-margin-pie`, the make-up
+   view, no toggle); the .xls / .csv exports carry one project-margin row and a
+   MARGIN BREAKDOWN block (label, amount, share) in place of the rungs.
+   `computeMarginLadder` stays (rule 4 of the costing rules, the Dashboard,
+   the on-cost subtotal); `marginStepsAround` / `getMarginSteps` are no longer
+   read by any screen and Settings no longer asks for "Margin ladder rungs" (a
+   stored `marginStepsPct` is left alone). `verify.mjs` pins the breakdown
+   (sums, the fixed order, the piler's 8% on its slice, packages, Other,
+   nothing priced) and the wiring; `test-margin-pie-soil.mjs` proves the card,
+   the five slices, the legend, the hover, by element, the margin and markup
+   boxes moving the pie, ↺ and the print (39 checks with the spoil tick).
+   **The markup is typed too** (Grady, 1 Nov 2026: "i want
    the markup editable too"): the project rung's "= markup on cost" cell
    (`project-markup`), the register's overall markup box and every register
    line's "= Markup" cell (`margin-register-markup`) take a markup ON COST and
@@ -1095,7 +1147,7 @@ other margins should be entered in a new row under the element rows". Rules:
    certainty, never below the high); `parseMarginAdvice` → `{margin (= high),
    high, low, reasons}`, fractions between 1% and 60% or nothing, swapped
    figures put in order, a single-figure reply read as both. The button under
-   the ladder always reads "Click here to suggest margin" (`margin-suggest`,
+   the Margin card's pie always reads "Click here to suggest margin" (`margin-suggest`,
    same words after an answer — Grady: "change ask or ask again to: click here
    to suggest margin"); the answer shows both rows (`margin-advice-high` /
    `-low`, each with its reasons underneath) and ONLY a "Use N%"
@@ -1293,8 +1345,8 @@ said "go ahead". `src/lib/packages.js` (pure, verify-covered). Rules:
    header (`summary-package-include`, `data-included` on `summary-package`;
    App's `summaryExcluded` Set + `toggleSummaryPackage`, session-only,
    never saved): an unticked package leaves `summaryItems` — the rail's
-   grand total, the provisional and scope figures, the margin ladder and
-   the blended strip all read the ticked packages only, the grand-total
+   grand total, the provisional and scope figures, the Margin card with
+   its pie and the blended strip all read the ticked packages only, the grand-total
    label says "N of M packages" and `summary-packages-excluded` names the
    packages left out. Nothing else changes: the cards, the print report,
    the exports, the tender and the Dashboard still carry every package.

@@ -247,7 +247,7 @@ export function applyHandover(quote, rates, at) {
  *    it is set, else the old flag (a quote from before the mode).
  *  - the editor runs the pass after a LOCAL edit only (App.jsx), never in
  *    reaction to a copy that arrived from another device. */
-export const HANDOVER_RULES_VER = 2;
+export const HANDOVER_RULES_VER = 3; // 3: spoil removal is optional (6 Dec 2026) — a new element carts no soil, so no truck days, until its tick is on
 export function handoverLiveOn(quote) {
   if (!quote) return false;
   if (quote.handoverMode === "live") return true;

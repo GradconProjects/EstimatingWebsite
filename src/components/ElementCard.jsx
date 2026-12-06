@@ -4,7 +4,7 @@ import { FULL_CATALOG, LABOUR_TEMPLATES, QUOTE_SCOPES, CREW_TASKS_VER } from "..
 import { userKey, markEntry, entryTone, ENTRY_KEY, isDone, donePatch, whenLabel } from "../lib/workTrail.js";
 import { signedInUser } from "../lib/quoteVersions.js";
 import { STAGE_COLOURS as stageColours, STAGE_OPTIONS as stageOptions } from "../lib/elementStages.js";
-import { uid, money, money2, isProvisional, upgradeCrewTasks, computeElementCost, computeElementUnitRates, autoLabourQtys, labourQuantities, categoryAppliesTo, elementScope, categoryChargedUnder, scopeLabel, SCOPE_KEYS, typedQtyItem, confirmMetresPatch, lengthsToMetresPatch } from "../lib/costing.js";
+import { uid, money, money2, isProvisional, soilAutoPatch, upgradeCrewTasks, computeElementCost, computeElementUnitRates, autoLabourQtys, labourQuantities, categoryAppliesTo, elementScope, categoryChargedUnder, scopeLabel, SCOPE_KEYS, typedQtyItem, confirmMetresPatch, lengthsToMetresPatch } from "../lib/costing.js";
 import { prefilledCells, applySteelMode, steelModeFor } from "../lib/handover.js";
 import { pdfToJpegPages } from "../lib/pdfToImages.js";
 import { markupSrc, markupDataURL } from "../lib/markupStore.js";
@@ -142,6 +142,8 @@ export default function ElementCard({ item, rates, onChange, onRemove, onDuplica
   const setQty = (qKey, v) => patch((it) => stamp(typedQtyItem(it, qKey, v), ENTRY_KEY.qty(qKey)));
   // a trench mesh row saved before metres entry: answer what its figure was — metres (it stands) or a count of
   // lengths (it becomes its metres, × 6, and prices as it did before)
+  // spoil removal from the dig is optional — the tick on the Soil removal row (lib/costing.js soilAutoOn, 6 Dec 2026)
+  const setSoilAuto = (on) => patch((it) => stamp(soilAutoPatch(it, on), "soil:auto"));
   const setStockBasis = (qKey, as) => patch((it) => stamp(as === "m" ? confirmMetresPatch(it, qKey) : lengthsToMetresPatch(it, qKey), ENTRY_KEY.qty(qKey)));
   // A rate that belongs to THIS element (a received subcontract quote, say):
   // stored on the item under the same key as its quantity, read back through
@@ -644,6 +646,7 @@ export default function ElementCard({ item, rates, onChange, onRemove, onDuplica
               rates={rates}
               onQtyChange={setQty}
               onStockBasis={setStockBasis}
+              onSoilAuto={setSoilAuto}
               entryTone={tone}
               onRateChange={onMaterialRateChange}
               onLibraryRateChange={onLibraryRateChange}

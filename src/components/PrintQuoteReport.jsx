@@ -2,8 +2,9 @@ import {
   CATEGORY_ORDER, SECTION_ORDER, FULL_CATALOG, RESOURCE_COLS,
 } from "../data/catalog.js";
 import { markupSrc } from "../lib/markupStore.js";
+import MarginPie from "./MarginPie.jsx";
 import {
-  computeElementCost, computeGrandTotal, computeMarginLadder, computeMarginRegister, projectMargin, marginStepsAround, rateKey, rowRate, computeRowTotal, rowContext, money, money2, getDefaultMargin, getMarginSteps, autoSoilRemoval, autoBlindingConcrete, autoMinimumCartage, autoConcreteSurcharge, autoEnvironmentLevy, additionalRowsFor, additionalRowTotal, autoSpecialistFees, categoryAppliesTo, computeExcludedTotals, categoryChargedUnder, scopeLabel, isProvisional, computeProvisionalTotals, isBlindingProduct, blindingIncluded, catalogRate, rowUnit, stockNote } from "../lib/costing.js";
+  computeElementCost, computeGrandTotal, computeMarginLadder, computeMarginRegister, projectMargin, markupFromMargin, rateKey, rowRate, computeRowTotal, rowContext, money, money2, getDefaultMargin, getMarginSteps, autoSoilRemoval, autoBlindingConcrete, autoMinimumCartage, autoConcreteSurcharge, autoEnvironmentLevy, additionalRowsFor, additionalRowTotal, autoSpecialistFees, categoryAppliesTo, computeExcludedTotals, categoryChargedUnder, scopeLabel, isProvisional, computeProvisionalTotals, isBlindingProduct, blindingIncluded, catalogRate, rowUnit, stockNote } from "../lib/costing.js";
 import { itemsByPackage, hasPackages, computePackageTotals, packageName, packageColour, inkFor } from "../lib/packages.js";
 import { GRADCON_LOGO_DATA_URI } from "../lib/logo.js";
 
@@ -83,9 +84,7 @@ function ReportContent({ quote, items, rates, categoryOrder, sectionOrder }) {
   const provisional = computeProvisionalTotals(items, rates, quote.scope);
   const excluded = computeExcludedTotals(items, rates, quote.scope);
   const pm = projectMargin(quote);
-  const { subtotal, rows } = computeMarginLadder(
-    grandTotal, quote.overheadPct, quote.contingencyPct, quote.gfa, marginStepsAround(pm)
-  );
+  const { subtotal } = computeMarginLadder(grandTotal, quote.overheadPct, quote.contingencyPct, quote.gfa, [pm]);
   const reg = computeMarginRegister(items, rates, quote, quote.scope);
   const pct = (f) => `${Math.round((Number(f) || 0) * 1000) / 10}%`;
   // packages fold outside the categories (lib/packages.js, 4 Nov 2026); their sums add up to the grand total
@@ -201,33 +200,31 @@ function ReportContent({ quote, items, rates, categoryOrder, sectionOrder }) {
         )}
       </div>
 
-      <div className="mt-3 break-inside-avoid">
-        <div className="text-xs font-bold uppercase tracking-wide bg-blue-900 text-white px-2 py-1">Margin Ladder</div>
+      <div className="mt-3 break-inside-avoid" data-testid="print-margin">
+        <div className="text-xs font-bold uppercase tracking-wide bg-blue-900 text-white px-2 py-1">Margin</div>
         <table className="w-full text-[11px] mt-1">
           <thead>
             <tr className="text-left bg-blue-50 text-blue-900">
-              <th className="py-1 px-1">Margin</th>
+              <th className="py-1 px-1">Project margin</th>
               <th className="py-1 px-1 text-right">= Markup on cost</th>
+              <th className="py-1 px-1 text-right">Blended</th>
               <th className="py-1 px-1 text-right">Sell (ex GST)</th>
               <th className="py-1 px-1 text-right">Sell (inc GST)</th>
               <th className="py-1 px-1 text-right">$/m² GFA</th>
             </tr>
           </thead>
           <tbody>
-            {rows.map((row) => (
-              <tr
-                key={row.margin}
-                className={`border-b border-neutral-200 ${Math.abs(row.margin - pm) < 1e-9 ? "font-bold" : ""}`}
-              >
-                <td className="py-0.5">{pct(row.margin)}{Math.abs(row.margin - pm) < 1e-9 ? " (project margin)" : ""}</td>
-                <td className="py-0.5 text-right">{(row.markupOnCost * 100).toFixed(1)}%</td>
-                <td className="py-0.5 text-right">{money(row.sellExGst)}</td>
-                <td className="py-0.5 text-right">{money(row.sellIncGst)}</td>
-                <td className="py-0.5 text-right">{row.perM2 > 0 ? money2(row.perM2) : "—"}</td>
-              </tr>
-            ))}
+            <tr className="border-b border-neutral-200 font-bold">
+              <td className="py-0.5">{pct(pm)}</td>
+              <td className="py-0.5 text-right">{(markupFromMargin(pm) * 100).toFixed(1)}%</td>
+              <td className="py-0.5 text-right">{pct(reg.totals.blended)}{reg.pinned > 0 ? ` (${reg.pinned} pinned)` : ""}</td>
+              <td className="py-0.5 text-right">{money(reg.totals.sell)}</td>
+              <td className="py-0.5 text-right">{money(reg.totals.sellIncGst)}</td>
+              <td className="py-0.5 text-right">{Number(quote.gfa) > 0 && reg.totals.sell > 0 ? money2(reg.totals.sell / Number(quote.gfa)) : "—"}</td>
+            </tr>
           </tbody>
         </table>
+        <MarginPie reg={reg} quote={quote} fixedView="makeup" testId="print-margin-pie" />
       </div>
 
       {reg.lines.length > 0 && (
