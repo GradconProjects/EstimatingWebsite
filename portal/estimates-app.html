@@ -1411,6 +1411,96 @@ let CURRENT_PROJECT_KEY = ESTIMATE_STATE_KEY;
 // True while the open takeoff has no local blob and its cloud copy hasn't
 // arrived yet — autosave must not write the placeholder state over the save.
 let awaitingCloudLoad = false;
+/* ============================= ROOM IN THIS BROWSER'S STORAGE =============================
+ * Boma, 8 Dec 2026, on the header reading "Save failed — storage may be full/disabled": "what is this: i should be
+ * able to save files with no issues". A browser gives one site about 5 MB of localStorage, and every app of the portal
+ * shares it. The takeoffs themselves were ~2 MB (53 of them), but each also kept a local save history of up to TEN
+ * full copies — one large takeoff's history alone was close to 3 MB — so the write of the open takeoff was refused.
+ * The work was never at risk (the cloud row and the cloud versions are written separately), but the line said "failed".
+ * Rules:
+ *   - a save history is capped by SIZE as well as by count (trimHistoryList), and every history in the browser is
+ *     brought under the cap when Estimates opens (tidyBrowserStorage) — every deliberate save also keeps an unlimited
+ *     cloud version, so the local history is a convenience, never the record;
+ *   - a write that is refused FREES ROOM and tries again (storeWithRoom → freeBrowserRoom), in order of what is
+ *     cheapest to lose: other takeoffs' histories, the Quotes dashboard's cached summaries (re-read from the cloud),
+ *     then the browser copies of OTHER takeoffs that the cloud already holds (localCopySynced — they are read back
+ *     from the cloud when opened). Never the open takeoff, the saved-takeoffs list, the rates, a scope / assumptions
+ *     document, the pre-migration backup, or a takeoff copy the cloud does not hold yet;
+ *   - when the browser still cannot take it, the line says what is true: saved to the cloud, this browser is full.
+ */
+const HISTORY_MAX_ENTRIES = 10, HISTORY_MAX_CHARS = 600000;
+/** The newest entries of a save history that fit the caps — always at least the newest one. Pure. */
+function trimHistoryList(h, maxEntries, maxChars){
+  const out=[]; let used=0;
+  for(const e of (Array.isArray(h)? h : [])){
+    if(out.length >= maxEntries) break;
+    let size=0; try{ size=JSON.stringify(e).length; }catch(err){ continue; }
+    if(out.length && used+size > maxChars) break;
+    out.push(e); used+=size;
+  }
+  return out;
+}
+/** What may be cleared at each stage, from a list of [key, synced?] — pure, so the order is testable.
+ *  keepKey is the open takeoff. Returns {drop: [keys], trim: [[historyKey, maxEntries]]}. */
+function roomPlan(stage, keys, keepKey, syncedKeys){
+  const drop=[], trim=[]; const synced=new Set(syncedKeys||[]);
+  const isHistory=k=>/__history$/.test(k), ownHistory=keepKey+"__history";
+  const isTakeoff=k=>/^gradcon-estimate-state/.test(k) && !/__(history|syncedAt)$/.test(k);
+  keys.forEach(k=>{
+    if(stage===1 && isHistory(k)) trim.push([k, k===ownHistory? HISTORY_MAX_ENTRIES : 1]);
+    else if(stage===2 && isHistory(k)){ if(k===ownHistory) trim.push([k,1]); else drop.push(k); }
+    else if(stage===3 && k.indexOf("gradcon-cache:summary:")===0) drop.push(k);
+    else if(stage===4 && isTakeoff(k) && k!==keepKey && synced.has(k)){ drop.push(k, k+"__syncedAt"); }
+    else if(stage===5 && k===ownHistory) drop.push(k);
+  });
+  return { drop, trim };
+}
+const ROOM_STAGES = 5;
+function storageKeys(){ const out=[]; try{ for(let i=0;i<localStorage.length;i++){ const k=localStorage.key(i); if(k) out.push(k); } }catch(e){} return out; }
+/** This takeoff's browser copy is safely in the cloud: it carries a sync stamp and was not saved after it. */
+function localCopySynced(key){
+  try{
+    const stamp=localStorage.getItem(key+"__syncedAt"); if(!stamp || !SUPABASE_URL) return false;
+    const raw=localStorage.getItem(key); if(!raw) return false;
+    const m=/"savedAt":"([^"]+)"\s*}\s*$/.exec(raw.slice(-80));
+    const savedAt=m? Date.parse(m[1]) : NaN, at=Date.parse(stamp);
+    return isFinite(at) && !(isFinite(savedAt) && savedAt > at + 1000);
+  }catch(e){ return false; }
+}
+function trimStoredHistory(k, maxEntries){
+  try{
+    const h=JSON.parse(localStorage.getItem(k)||"[]"); const kept=trimHistoryList(h, maxEntries, HISTORY_MAX_CHARS);
+    if(kept.length===(Array.isArray(h)? h.length : 0)) return 0;
+    const before=(localStorage.getItem(k)||"").length; localStorage.setItem(k, JSON.stringify(kept));
+    return before-(localStorage.getItem(k)||"").length;
+  }catch(e){ return 0; }
+}
+const ROOM_LOG = [];   // what was cleared, newest last (the test seam, and the console's record)
+function freeBrowserRoom(stage, keepKey){
+  const keys=storageKeys();
+  const synced = stage===4 ? keys.filter(k=>/^gradcon-estimate-state/.test(k) && !/__(history|syncedAt)$/.test(k) && k!==keepKey && localCopySynced(k)) : [];
+  const plan=roomPlan(stage, keys, keepKey, synced); let freed=0;
+  plan.trim.forEach(([k,n])=>{ freed+=trimStoredHistory(k,n); });
+  plan.drop.forEach(k=>{ try{ const v=localStorage.getItem(k); if(v!==null){ freed+=v.length; localStorage.removeItem(k); } }catch(e){} });
+  if(freed>0){ ROOM_LOG.push({ stage, freed, at:Date.now() }); try{ console.warn("Estimates: this browser's storage was full — stage "+stage+" cleared "+Math.round(freed/1024)+" kB of copies the cloud holds"); }catch(e){} }
+  return freed;
+}
+/** Write a key; when the browser refuses it, free room stage by stage and try again. true when it was written. */
+function storeWithRoom(key, value, keepKey){
+  try{ localStorage.setItem(key, value); return true; }catch(e){}
+  for(let stage=1; stage<=ROOM_STAGES; stage++){
+    if(!freeBrowserRoom(stage, keepKey||CURRENT_PROJECT_KEY)) continue;
+    try{ localStorage.setItem(key, value); return true; }catch(e){}
+  }
+  return false;
+}
+/** On opening Estimates: bring every save history in the browser under the caps (ten copies, 600 kB). */
+function tidyBrowserStorage(){
+  let freed=0;
+  storageKeys().forEach(k=>{ if(/__history$/.test(k)) freed+=trimStoredHistory(k, HISTORY_MAX_ENTRIES); });
+  if(freed>0) ROOM_LOG.push({ stage:0, freed, at:Date.now() });
+  return freed;
+}
 function loadProjectsIndex(){
   try{ let idx = JSON.parse(localStorage.getItem(ESTIMATE_INDEX_KEY)); return Array.isArray(idx)? idx : []; }catch(e){ return []; }
 }
@@ -1421,7 +1511,7 @@ function loadProjectsIndex(){
 // that shows takeoffs to the user lists liveProjects() only.
 function liveProjects(idx){ return (idx||loadProjectsIndex()).filter(p=>!p.deleted); }
 function saveProjectsIndex(idx){
-  try{ localStorage.setItem(ESTIMATE_INDEX_KEY, JSON.stringify(idx)); }catch(e){}
+  storeWithRoom(ESTIMATE_INDEX_KEY, JSON.stringify(idx));
   kvPush(ESTIMATE_INDEX_KEY, idx);
 }
 
@@ -1691,6 +1781,18 @@ function versionSourceLabel(src){ return ({save:"💾 Save", autosave:"⏱ Autos
   }, Math.max(1,mins)*60*1000);
 })();
 let saveStatusTimer = null;
+/** The browser could not hold the takeoff: report what the CLOUD did with it, once its push has settled. */
+function reportCloudOnlySave(key, snapshot, pushed, tries){
+  const el=()=>document.getElementById("saveStatus");
+  const inCloud=()=>LAST_CLOUD_HASH[key]===snapshotHash(snapshot);
+  Promise.resolve(pushed).catch(()=>null).then(()=>{
+    if(key!==CURRENT_PROJECT_KEY) return;
+    const e=el(); if(!e) return;
+    if(inCloud()){ e.classList.remove("err"); e.classList.add("ok"); e.textContent="Saved to the cloud "+new Date().toLocaleTimeString([], {hour:"2-digit", minute:"2-digit", second:"2-digit"})+" — this browser's own storage is full"; e.dataset.cloudOnly="1"; return; }
+    if(tries<6 && (ownPushInFlight(key) || !cloudReconciled(key))){ setTimeout(()=>reportCloudOnlySave(key, snapshot, null, tries+1), 2500); return; }   // queued behind another write, or the first cloud check is still out
+    e.classList.remove("ok"); e.classList.add("err"); e.textContent="Not saved — this browser's storage is full and the cloud could not be reached. Keep this tab open and check the connection.";
+  });
+}
 function showSaveStatus(kind){
   let el = document.getElementById("saveStatus");
   if(!el) return;
@@ -1698,6 +1800,8 @@ function showSaveStatus(kind){
   if(kind==="ok"){
     el.textContent = "Saved " + new Date().toLocaleTimeString([], {hour:"2-digit", minute:"2-digit", second:"2-digit"});
     el.classList.add("ok");
+  } else if(kind==="cloud"){
+    el.textContent = "Saving to the cloud — this browser's own storage is full";
   } else if(kind==="err"){
     el.textContent = "Save failed — storage may be full/disabled";
     el.classList.add("err");
@@ -1769,8 +1873,9 @@ function pushSaveHistory(){
   try{
     let h=loadSaveHistory();
     h.unshift({ savedAt:new Date().toISOString(), name: PROJECT.name||"", snapshot: JSON.parse(JSON.stringify(estimateStateSnapshot())) });
-    if(h.length>10) h.length=10;
-    localStorage.setItem(historyKey(), JSON.stringify(h));
+    h = trimHistoryList(h, HISTORY_MAX_ENTRIES, HISTORY_MAX_CHARS);   // ten copies AND 600 kB — a large takeoff keeps fewer
+    try{ localStorage.setItem(historyKey(), JSON.stringify(h)); }
+    catch(e){ try{ localStorage.setItem(historyKey(), JSON.stringify(h.slice(0,1))); }catch(e2){} }   // full: the newest copy alone; the cloud versions are the record
   }catch(e){}
 }
 function restoreSaveHistory(i){
@@ -1803,12 +1908,16 @@ function saveEstimateState(skipHistory){
   noteRemovedElements(keyAtSave, snapshot);   // an element leaving → the previous state is kept as a before-remove version first
   awaitingCloudLoad = false; // an explicit save (or real content) commits the in-memory state
   registerDraftIfNeeded();   // a draft with content earns its saved-list entry now
-  try{
-    localStorage.setItem(keyAtSave, JSON.stringify({ ...snapshot, savedAt: new Date().toISOString() }));
+  let localFull = false;
+  if(storeWithRoom(keyAtSave, JSON.stringify({ ...snapshot, savedAt: new Date().toISOString() }), keyAtSave)){
     showSaveStatus("ok");
     if(!skipHistory) pushSaveHistory();
-  }catch(err){
-    showSaveStatus("err");
+  } else {
+    const err = { message:"storage full" };
+    localFull = true;
+    // Even after clearing what the cloud holds, the browser cannot take this takeoff. With the cloud on, the work is
+    // still saved there — say so (reportCloudOnlySave) rather than "Save failed"; with no cloud it really has failed.
+    showSaveStatus(SUPABASE_URL ? "cloud" : "err");
     // The browser copy could not be written (storage full?). It is now OLDER than
     // what the cloud will hold, so the sync stamp that would let a reload trust it
     // is dropped: the next boot takes the cloud copy instead (1 Nov 2026).
@@ -1817,7 +1926,8 @@ function saveEstimateState(skipHistory){
   }
   // Cloud: only once this tab has reconciled with the cloud copy of this key
   // (see pushTakeoffToCloud); a deliberate save also keeps a cloud version.
-  pushTakeoffToCloud(keyAtSave, snapshot);
+  const pushed = pushTakeoffToCloud(keyAtSave, snapshot);
+  if(localFull && SUPABASE_URL) reportCloudOnlySave(keyAtSave, snapshot, pushed, 0);
   if(!skipHistory) keepEstimateVersion(keyAtSave, snapshot, "save");
   // Keep the takeoff registry's name/date for the open project current, so
   // the Saved Takeoffs list always shows what a resume would open.
@@ -13028,6 +13138,7 @@ document.getElementById("saveBtn").addEventListener("click", ()=>saveEstimateSta
 const PRE_MIGRATION = ensurePreMigrationBackup(localStorage, { build: ESTIMATES_BUILD, origin: location.origin });
 initTakeoffRegistry();
 let restoredFromSave = loadEstimateState();
+tidyBrowserStorage();   // every save history under its caps before anything is written (8 Dec 2026)
 dropOrphanSyncStamp(CURRENT_PROJECT_KEY, restoredFromSave);
 renderRecoveryBanner(); renderBackupStatus();
 // Nothing local for this takeoff yet (fresh browser): hold autosave until the

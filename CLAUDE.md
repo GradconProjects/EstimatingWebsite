@@ -4816,6 +4816,56 @@ and the first tab pulled it back within six seconds):
    device's change still arrives, an identical copy rebuilds nothing, and a
    stale browser copy still loses on a fresh load (13 checks).
 
+9. **A full browser never fails a save** (Boma, 8 Dec 2026, on the header
+   reading "Save failed — storage may be full/disabled": "what is this: i
+   should be able to save files with no issues"). A browser gives one site
+   about 5 MB of localStorage and EVERY app of the portal shares it (the
+   Quotes frame, the library, the planner). The 53 live takeoffs were ~2.2 MB
+   of state, but each also kept a local save history of up to ten FULL copies
+   — one 280 kB takeoff's history alone was 2.8 MB — so the write of the open
+   takeoff was refused. The work was never at risk (the cloud row and the
+   cloud versions are written separately), but the line said "failed". Rules,
+   all in `estimates-app.html` (block "ROOM IN THIS BROWSER'S STORAGE"):
+   (a) **a save history is capped by SIZE as well as count** —
+   `trimHistoryList(h, HISTORY_MAX_ENTRIES = 10, HISTORY_MAX_CHARS = 600000)`
+   (pure: the newest that fit, always at least the newest), used by
+   `pushSaveHistory`; `tidyBrowserStorage()` brings every history in the
+   browser under the caps as Estimates opens, and the SHELL does the same on
+   every page load (`tidyTakeoffHistories`, the same two caps —
+   `window.gradconStorageTidy`), so the other apps get the room back without
+   Estimates being opened. Every deliberate save also keeps an unlimited
+   cloud version: the local history is a convenience, never the record.
+   (b) **a refused write frees room and tries again** — `storeWithRoom(key,
+   value, keepKey)` → `freeBrowserRoom(stage, keepKey)` over
+   `roomPlan(stage, keys, keepKey, syncedKeys)` (pure, `ROOM_STAGES` = 5), in
+   order of what is cheapest to lose: 1 other takeoffs' histories down to
+   their newest copy; 2 those histories dropped (the open one's down to one);
+   3 the Quotes dashboard's `gradcon-cache:summary:*` mirrors (re-read from
+   the cloud); 4 the browser copy of ANOTHER takeoff the cloud holds, with its
+   stamp (`localCopySynced`: a sync stamp, the cloud on, and no save after the
+   stamp — it is read back from the cloud when opened); 5 the open takeoff's
+   own history. **Never** the open takeoff, the saved-takeoffs list, the
+   rates, a quote row, a scope / assumptions document, the pre-migration
+   backup, or a takeoff copy the cloud does not hold yet (`verify.mjs` runs
+   the plan). `saveEstimateState` and `saveProjectsIndex` write through it;
+   `ROOM_LOG` is the test seam.
+   (c) **the line says what is true.** When the browser still cannot take the
+   takeoff, `showSaveStatus("cloud")` reads "Saving to the cloud — this
+   browser's own storage is full" and `reportCloudOnlySave` follows the push:
+   "Saved to the cloud <time> — this browser's own storage is full" once
+   `LAST_CLOUD_HASH` is the snapshot's (a queued push is waited for), or "Not
+   saved — this browser's storage is full and the cloud could not be reached
+   …" — the ONLY case that is a failed save. The sync stamp is still dropped
+   when the browser copy could not be written (rule 6), so a reload reads the
+   cloud copy. "Save failed — storage may be full/disabled" remains only for a
+   takeoff in recovery mode. The Rates Library and the Cost Planner carry
+   their own save lines; they rely on (a) for room.
+   `test-storage-full.mjs` (mock PostgREST, a browser filled to the brim)
+   proves the histories trimmed on load, a 2.4 MB save going through with
+   stages 2 → 3 → 4 freed in order, the unsynced takeoff / backup / list left
+   alone, the cloud-only line, full-and-offline said as not saved, the next
+   save landing, and a reload reading the cloud's copy (16 checks).
+
 ## Estimates provenance and status (Phase 2)
 
 Data, not layout, so both layouts share it: `inst.entered[field] = true` is

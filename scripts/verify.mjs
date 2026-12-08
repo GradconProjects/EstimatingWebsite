@@ -7166,6 +7166,44 @@ check("Cost per m² — the easy quote (Boma for Grady, 6 Dec 2026): typical qua
   assert.match(shell, /<button data-menu="easy" class="menu-loud"/); assert.match(shell, /easy:\s+\{ target:'quotes',\s+view:'easy' \}/); assert.match(shell, /class="panel-btn" data-target="quotes" data-initial-view="easy"/); assert.match(shell, /\.app-menu button\.menu-loud\{/);
 });
 
+check("Estimates saves with a full browser (Boma, 8 Dec 2026: \"Save failed — storage may be full/disabled … i should be able to save files with no issues\"): a save history is capped by size, a refused write frees room in a fixed order and tries again, and the line says what the cloud did", () => {
+  const est = fs.readFileSync(new URL("../portal/estimates-app.html", import.meta.url), "utf8");
+  const grab = (name) => { const i = est.indexOf(`function ${name}(`); assert.ok(i > 0, name); let d = 0, j = est.indexOf("{", i); for (let k = j; k < est.length; k++) { if (est[k] === "{") d++; else if (est[k] === "}") { d--; if (!d) return est.slice(i, k + 1); } } throw new Error(name); };
+  assert.match(est, /const HISTORY_MAX_ENTRIES = 10, HISTORY_MAX_CHARS = 600000;/);
+  const { trimHistoryList, roomPlan } = new Function(`const HISTORY_MAX_ENTRIES = 10, HISTORY_MAX_CHARS = 600000; ${grab("trimHistoryList")} ${grab("roomPlan")} return { trimHistoryList, roomPlan };`)();
+  // the history: ten copies AND 600 kB, newest first, always at least the newest
+  const big = (n) => ({ savedAt: "t" + n, snapshot: { pad: "x".repeat(280000) } }), small = (n) => ({ savedAt: "t" + n, snapshot: { pad: "x".repeat(1000) } });
+  assert.deepEqual(trimHistoryList(Array.from({ length: 10 }, (_, i) => big(i)), 10, 600000).map((e) => e.savedAt), ["t0", "t1"], "a 280 kB takeoff keeps two copies, not ten");
+  assert.equal(trimHistoryList(Array.from({ length: 14 }, (_, i) => small(i)), 10, 600000).length, 10, "a small takeoff keeps its ten");
+  assert.deepEqual(trimHistoryList([{ savedAt: "huge", snapshot: { pad: "x".repeat(900000) } }, small(1)], 10, 600000).map((e) => e.savedAt), ["huge"], "the newest copy is kept even when it alone is over the cap");
+  assert.deepEqual(trimHistoryList(null, 10, 600000), []); assert.equal(trimHistoryList([small(0), small(1), small(2)], 1, 600000).length, 1);
+  // the order room is freed in — the open takeoff, the list, the rates, scope / assumptions documents and the pre-migration backup are never in any plan
+  const open = "gradcon-estimate-state::open", other = "gradcon-estimate-state::other", unsynced = "gradcon-estimate-state::offline";
+  const keys = [open, open + "__history", open + "__syncedAt", other, other + "__history", other + "__syncedAt", unsynced, unsynced + "__history", "gradcon-cache:summary:gradcon-quote-a", "gradcon-estimate-projects-index", "gradcon-rates", "gradcon-scope::other", "gradcon-basis::other", "gradcon-pre-migration-backup::2026-09-01", "gradcon-cache:gradcon-projects", "gradcon-quote-a"];
+  const p1 = roomPlan(1, keys, open, []); assert.deepEqual(p1.drop, []); assert.deepEqual(p1.trim, [[open + "__history", 10], [other + "__history", 1], [unsynced + "__history", 1]], "first: other takeoffs' histories down to their newest copy");
+  const p2 = roomPlan(2, keys, open, []); assert.deepEqual(p2.drop, [other + "__history", unsynced + "__history"]); assert.deepEqual(p2.trim, [[open + "__history", 1]]);
+  assert.deepEqual(roomPlan(3, keys, open, []).drop, ["gradcon-cache:summary:gradcon-quote-a"], "then the Quotes dashboard's cached summaries");
+  assert.deepEqual(roomPlan(4, keys, open, [other]).drop, [other, other + "__syncedAt"], "then the browser copy of ANOTHER takeoff the cloud holds — with its stamp, so it is read back from the cloud");
+  assert.deepEqual(roomPlan(4, keys, open, [other, open]).drop, [other, other + "__syncedAt"], "never the open takeoff, synced or not"); assert.deepEqual(roomPlan(4, keys, open, []).drop, [], "never a copy the cloud does not hold");
+  assert.deepEqual(roomPlan(5, keys, open, []).drop, [open + "__history"]);
+  const touched = new Set([1, 2, 3, 4, 5].flatMap((st) => { const pl = roomPlan(st, keys, open, [other]); return [...pl.drop, ...pl.trim.map((t) => t[0])]; }));
+  for (const k of [open, unsynced, "gradcon-estimate-projects-index", "gradcon-rates", "gradcon-scope::other", "gradcon-basis::other", "gradcon-pre-migration-backup::2026-09-01", "gradcon-cache:gradcon-projects", "gradcon-quote-a"]) assert.ok(!touched.has(k), `${k} is never cleared`);
+  // a copy counts as held by the cloud only with a stamp, the cloud on, and no save after the stamp
+  const synced = grab("localCopySynced"); assert.match(synced, /if\(!stamp \|\| !SUPABASE_URL\) return false;/); assert.match(synced, /savedAt > at \+ 1000/);
+  // the wiring: the takeoff and the list go through storeWithRoom; a refused write no longer says "failed" while the cloud has it
+  const save = grab("saveEstimateState");
+  assert.match(save, /if\(storeWithRoom\(keyAtSave, JSON\.stringify\(\{ \.\.\.snapshot, savedAt: new Date\(\)\.toISOString\(\) \}\), keyAtSave\)\)/); assert.match(save, /showSaveStatus\(SUPABASE_URL \? "cloud" : "err"\)/); assert.match(save, /if\(localFull && SUPABASE_URL\) reportCloudOnlySave\(keyAtSave, snapshot, pushed, 0\)/);
+  assert.match(save, /localStorage\.removeItem\(keyAtSave\+"__syncedAt"\)/, "the stamp is still dropped when the browser copy could not be written");
+  assert.match(grab("saveProjectsIndex"), /storeWithRoom\(ESTIMATE_INDEX_KEY, JSON\.stringify\(idx\)\)/);
+  assert.match(grab("pushSaveHistory"), /trimHistoryList\(h, HISTORY_MAX_ENTRIES, HISTORY_MAX_CHARS\)/);
+  const report = grab("reportCloudOnlySave"); assert.match(report, /LAST_CLOUD_HASH\[key\]===snapshotHash\(snapshot\)/); assert.match(report, /Saved to the cloud /); assert.match(report, /Not saved — this browser's storage is full and the cloud could not be reached/);
+  assert.match(est, /let restoredFromSave = loadEstimateState\(\);\s*tidyBrowserStorage\(\);/, "every history is brought under the caps as Estimates opens");
+  assert.match(grab("storeWithRoom"), /for\(let stage=1; stage<=ROOM_STAGES; stage\+\+\)/); assert.match(est, /const ROOM_STAGES = 5;/);
+  // the shell brings the histories under the SAME caps on every load, so the other apps get the room back too
+  const shell = fs.readFileSync(new URL("../portal/portal-shell.html", import.meta.url), "utf8");
+  assert.match(shell, /var TAKEOFF_HISTORY_MAX_ENTRIES = 10, TAKEOFF_HISTORY_MAX_CHARS = 600000;/); assert.match(shell, /window\.gradconStorageTidy = \{ run: tidyTakeoffHistories, freed: tidyTakeoffHistories\(\) \};/);
+});
+
 if (process.exitCode) {
   console.error("\nSome checks FAILED — see above.");
 } else {

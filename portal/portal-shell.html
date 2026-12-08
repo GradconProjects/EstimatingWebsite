@@ -1924,6 +1924,29 @@
   // 30-minute copy (sessionStorage); "refresh" asks the server for a fresh read; a failed read keeps the copy
   // on screen, and with nothing at all the rail hides and the welcome column stays centred on its own.
   var NEWS_KEY = 'gradcon-news', NEWS_TTL_MS = 30 * 60 * 1000, NEWS_FILTER = 'all', NEWS_DATA = null, NEWS_SHOW = 14;
+  /* Room in this browser's storage (Boma, 8 Dec 2026: "Save failed — storage may be full/disabled … i should be able
+     to save files with no issues"). Every app of the portal shares one ~5 MB localStorage, and Estimates kept up to
+     ten full local copies of every takeoff's save history. Each history is brought under the same caps Estimates
+     uses (HISTORY_MAX_ENTRIES / HISTORY_MAX_CHARS there) as the page loads, so the Rates Library, the Cost Planner
+     and Quotes get the room back without Estimates being opened. The cloud versions are the record; nothing else is touched. */
+  var TAKEOFF_HISTORY_MAX_ENTRIES = 10, TAKEOFF_HISTORY_MAX_CHARS = 600000;
+  function tidyTakeoffHistories(){
+    var freed = 0;
+    try{
+      var keys = []; for(var i = 0; i < localStorage.length; i++){ var k = localStorage.key(i); if(k && /^gradcon-estimate-state.*__history$/.test(k)) keys.push(k); }
+      keys.forEach(function(k){
+        try{
+          var raw = localStorage.getItem(k) || '[]', h = JSON.parse(raw); if(!Array.isArray(h)) return;
+          var out = [], used = 0;
+          for(var j = 0; j < h.length && out.length < TAKEOFF_HISTORY_MAX_ENTRIES; j++){ var size = JSON.stringify(h[j]).length; if(out.length && used + size > TAKEOFF_HISTORY_MAX_CHARS) break; out.push(h[j]); used += size; }
+          if(out.length === h.length) return;
+          var next = JSON.stringify(out); localStorage.setItem(k, next); freed += raw.length - next.length;
+        }catch(e){}
+      });
+    }catch(e){}
+    return freed;
+  }
+  window.gradconStorageTidy = { run: tidyTakeoffHistories, freed: tidyTakeoffHistories() };
   function outletName(o){ var t = String(o || '').trim(); if(!t) return ''; try{ if(/^https?:\/\//i.test(t)) return new URL(t).hostname.replace(/^www\./, ''); }catch(e){} return t; }
   function newsWhen(iso, now){ if(!iso) return ''; var d = new Date(iso); if(isNaN(d)) return ''; var days = Math.round((now - d) / 864e5); return days <= 0 ? 'today' : days === 1 ? 'yesterday' : days < 7 ? days + ' days ago' : d.toLocaleDateString('en-AU', { day:'numeric', month:'short' }); }
   function renderIndustryNews(d){
