@@ -6879,6 +6879,21 @@ await checkAsync("Spoil removal is OPTIONAL (Boma, 6 Dec 2026): a new element ad
   assert.equal(C.labourQuantities(dug, rates).soilRemovalM3, 0, "the crew sheet's Remove soil row has nothing to cart");
   const offer = C.soilRemovalOffer(dug, rates);
   assert.ok(offer && offer.qty === 23 && Math.abs(offer.total - 23 * soilRate) < 1e-9, "the tick states what it WOULD add: 20 m³ + 15% = 23 m³");
+  // …but the spoil is SHOWN whenever there is a dig (Boma, 10 Dec 2026: "include the spoil when excavation is entered as before
+  // but it shouldnt add up to the pricing"): the quantity on the row and the crew sheet, no money, no crew days, no trucks
+  { const lq = C.labourQuantities(dug, rates);
+    assert.equal(lq.spoilShownM3, 23, "the spoil of the dig is known while it is not priced"); assert.equal(lq.soilRemovalM3, 0, "…and nothing is carted or priced");
+    const meta = C.taskRowMeta("Remove soil", lq); assert.equal(meta.shownQty, 23); assert.ok(!meta.autoQty, "the crew days are never worked from a shown figure");
+    assert.equal(C.taskRowMeta("Remove soil", C.labourQuantities(C.soilAutoPatch(dug, true), rates)).shownQty, undefined, "ticked, it is the priced quantity, not a shown one");
+    assert.equal(C.taskRowMeta("Remove soil", C.labourQuantities(C.soilAutoPatch(dug, true), rates)).autoQty, 23);
+    assert.equal(C.labourQuantities({ ...dug, qtys: { [excKey]: 20, [soilKey]: 30 } }, rates).spoilShownM3, 30, "a typed figure is the figure");
+    assert.equal(C.labourQuantities(fresh, rates).spoilShownM3, 0, "no dig, nothing shown");
+    const withAuto = { ...dug, labourAuto: true }; const total = computeElementCost(withAuto, rates).total;
+    assert.equal(total, computeElementCost({ ...withAuto, qtys: { [excKey]: 20 } }, rates).total);
+    const src = (f) => fs.readFileSync(new URL(f, import.meta.url), "utf8");
+    assert.ok(/const soilShown = !autoRow && !\(qty > 0\) && soilOffer && soilOffer\.key === qKey \? soilOffer : null;/.test(src("../src/components/CategoryBlock.jsx")) && src("../src/components/CategoryBlock.jsx").includes('data-testid="soil-not-priced"') && src("../src/components/CategoryBlock.jsx").includes("<b>Add to the price</b>"), "the row shows the quantity, strikes the money and asks with a small tick");
+    assert.ok(src("../src/components/LabourMatrix.jsx").includes("meta.shownQty ? String(meta.shownQty)") && src("../src/components/LabourMatrix.jsx").includes("data-shown-qty"), "the crew sheet shows it too");
+    assert.ok(/NOT priced \(\$\{shown\.excavationM3\} m³ dug/.test(src("../src/components/PrintQuoteReport.jsx")) && /NOT priced \(\$\{shown\.excavationM3\} m³ dug/.test(src("../src/lib/exportQuote.js")), "the report and the exports list it at $0, said to be not priced"); }
   // ticked: the row follows the dig, as before
   const on = C.soilAutoPatch(dug, true);
   assert.equal(on.soilAuto, true); assert.notEqual(on, dug, "the patch never mutates the element");
@@ -7263,6 +7278,171 @@ check("Estimates saves with a full browser (Boma, 8 Dec 2026: \"Save failed — 
   const shell = fs.readFileSync(new URL("../portal/portal-shell.html", import.meta.url), "utf8");
   assert.match(shell, /var TAKEOFF_HISTORY_MAX_ENTRIES = 10, TAKEOFF_HISTORY_MAX_CHARS = 600000;/); assert.match(shell, /window\.gradconStorageTidy = \{ run: tidyTakeoffHistories, freed: tidyTakeoffHistories\(\) \};/);
 });
+
+// ---- The Holcim production & transport surcharge, followed from the mailbox (10 Dec 2026)
+{
+  const S = await import("../src/lib/surchargeNotice.js");
+  const SF = await import("../api/surcharge.js");
+  const G = await import("../api/_google.js");
+  const RLS = await import("../src/lib/ratesLibrarySync.js");
+  const genv = { GOOGLE_CLIENT_ID: "cid", GOOGLE_CLIENT_SECRET: "csec" };
+  // the notices as Holcim writes them and a colleague forwards them (Apple Mail quotes every line with "> ")
+  const fwd = (id, subject, dateLine, letterDate, paras, next, received) => ({ id, threadId: "t" + id, from: "Office Admin <admin@gradcon.com.au>", subject: "Fwd: " + subject, date: received,
+    body: ["FYI,", "", "> Begin forwarded message:", ">", '> From: "Holcim Australia" <salessupport-aush@holcim.com>', "> Subject: " + subject, "> Date: " + dateLine, "> To: <admin@gradcon.com.au>", ">", "> " + letterDate, ">", "> Subject: " + subject, ">", "> Dear Valued Customer,", ">", ...paras.flatMap((p) => ["> " + p, ">"]), "> Key Information", "> Invoicing: The Production and Transport Surcharge will continue to be displayed as a clear, separate line item on your standard invoice.", "> Next Update: " + next, "> Review Cycle: Fortnightly."].join("\n") });
+  const dec8 = fwd("d8", "Update: Production and Transport Surcharge", "8 December 2026 at 2:06:51 pm AEDT", "8 December 2026", ["In line with our commitment to regularly reviewing operational inputs, we have completed our fortnightly assessment of the Production and Transport Surcharge.", "Following a further reduction in the National Terminal Gate Price (NTGP) for diesel since our last update, we are pleased to announce that, effective for the upcoming fortnightly period, the Production and Transport Surcharge will decrease to $8.14/m³."], "The outcome of the next review will be communicated prior to 24/12/2026.", "2026-12-08T22:56:31.000Z");
+  const dec8again = { ...dec8, id: "d8b", threadId: "td8b", from: "Accounts <accounts@gradcon.com.au>", date: "2026-12-09T00:10:00.000Z" };
+  const nov24 = fwd("n24", "Update: Production and Transport Surcharge", "24 November 2026 at 11:28:53 am AEDT", "24 November 2026", ["The National Terminal Gate Price (NTGP) for diesel has decreased slightly since our last update, and effective for the upcoming fortnightly period, the Production and Transport Surcharge will decrease to $9.82/m³. We will continue monitoring market conditions closely."], "The outcome of the next review will be communicated prior to 10/12/2026.", "2026-11-25T02:14:05.000Z");
+  const jun23 = fwd("j23", "Fortnightly Update: Production and Transport Surcharge - effective 26/06/2026", "23 June 2026 at 4:17:24 pm AEST", "23 June 2026", ["Please find below the updated Production and Transport Surcharge (Surcharge) rates for the upcoming fortnightly period."], "The next rate will be calculated and communicated prior to 08/07/2026.", "2026-06-23T23:06:12.000Z");
+  const jun9 = fwd("j9", "REVISION: Fortnightly Update: Production and Transport Surcharge - effective 09/06/2026", "9 June 2026 at 1:06:07 pm AEST", "09 June 2026", ["Please be advised the Fortnightly update to the Production and Transport Surcharge sent earlier today contained an error. The rate for the Production and Transport Surcharge effective from 12/06/2026 is $4.18/ m3 and NOT $14.18 /m3 as communicated in the letter."], "The next rate will be calculated and communicated prior to 25/06/2026.", "2026-06-09T03:37:38.000Z");
+  const two = fwd("x2", "Important Update - Production and Transportation Surcharge", "1 May 2026 at 9:00:00 am AEST", "1 May 2026", ["The Production and Transportation Surcharge will be $6.10/m³ in metropolitan areas and $7.40/m³ in regional areas."], "The next review will be communicated prior to 15/05/2026.", "2026-05-01T00:00:00.000Z");
+  const direct = { id: "dir", threadId: "tdir", from: '"Holcim Australia" <salessupport-aush@holcim.com>', subject: "Update: Production and Transport Surcharge", date: "2026-12-22T03:00:00.000Z", body: "22 December 2026\n\nDear Valued Customer,\n\nEffective for the upcoming fortnightly period, the Production and Transport Surcharge will be $8.90 per m3.\n\nNext Update: The outcome of the next review will be communicated prior to 07/01/2027." };
+  const heidel = { id: "h1", threadId: "th1", from: "Office Admin <admin@gradcon.com.au>", subject: "Fwd: Fuel Surcharge Adjustment - Effective 10th December 2026 - VIC", date: "2026-12-09T01:28:39.000Z", body: "> From: Heidelberg Materials Australia <notifications@aus.heidelbergmaterials.com>\n> Subject: Fuel Surcharge Adjustment - Effective 10th December 2026 - VIC\n>\n> Pre-mixed concrete: $6.05 per m³" };
+  const chat = { id: "c1", threadId: "tc1", from: "Grady <grady@gradcon.com.au>", subject: "Re: Production and Transport Surcharge", date: "2026-12-09T05:00:00.000Z", body: "Should we allow $12.00/m3 for the production and transport surcharge on the Brighton job?" };
+
+  check("Surcharge notice: only Holcim's own notice (or a forward of it) is one — another supplier's fuel surcharge and a colleague's own email about it are not", () => {
+    assertTrue(S.isSurchargeNotice(dec8) && S.isSurchargeNotice(direct) && S.isSurchargeNotice(jun23) && S.isSurchargeNotice(two));
+    assertTrue(!S.isSurchargeNotice(heidel), "Heidelberg's fuel surcharge is a different charge");
+    assertTrue(!S.isSurchargeNotice(chat), "a colleague writing about the surcharge is not a notice");
+    assertTrue(!S.isSurchargeNotice(null) && !S.isSurchargeNotice({ subject: "Update: Production and Transport Surcharge", from: "someone@example.com", body: "$3.00/m³" }));
+  });
+  check("Surcharge notice: the figure is COPIED from the sentence about the surcharge, with the notice's date and the next-review date; a rate in a picture and two figures are problems, a revision's wrong figure is not a figure", () => {
+    const a = S.readSurchargeNotice(dec8);
+    assertTrue(a.rate === 8.14 && a.issued === "2026-12-08" && a.nextUpdate === "2026-12-24" && a.problems.length === 0 && /will decrease to \$8\.14\/m³/.test(a.rateQuote) && /prior to 24\/12\/2026/.test(a.nextUpdateQuote) && a.effectiveText === "the upcoming fortnightly period" && a.subject === "Update: Production and Transport Surcharge", JSON.stringify(a));
+    const d = S.readSurchargeNotice(direct); assertTrue(d.rate === 8.9 && d.issued === "2026-12-22" && d.nextUpdate === "2027-01-07", JSON.stringify(d));
+    const p = S.readSurchargeNotice(jun23); assertTrue(p.rate === null && p.figures.length === 0 && /no \$\/m³ figure in its text/.test(p.problems[0]) && p.nextUpdate === "2026-07-08" && p.effective === "2026-06-26");
+    const r = S.readSurchargeNotice(jun9); assertTrue(r.rate === 4.18 && r.revision === true && r.figures.length === 2 && r.figures.find((f) => f.rate === 14.18).negated === true && r.problems.length === 0, JSON.stringify(r.figures));
+    const t = S.readSurchargeNotice(two); assertTrue(t.rate === null && /more than one figure \(\$6\.10, \$7\.40\)/.test(t.problems[0]));
+    assertTrue(S.longDate("9 June 2026") === "2026-06-09" && S.longDate("31 Feb 2026") === null && S.slashDate("prior to 24/12/2026") === "2026-12-24" && S.slashDate("31/02/2026") === null, "dates are day / month / year and must be real days");
+    assertTrue(S.noticeKey(a) === S.noticeKey(S.readSurchargeNotice(dec8again)), "the same notice forwarded by two colleagues is one notice");
+  });
+  check("Surcharge notice: the NEWEST notice governs — applied when clear, confirmed when the library already holds it, held when unreadable or a move over 25%; nothing newer than the last notice does nothing", () => {
+    const n8 = S.readSurchargeNotice(dec8), n24 = S.readSurchargeNotice(nov24), nj = S.readSurchargeNotice(jun23);
+    const d1 = S.decideSurcharge([n24, n8], { current: 9.82 }); assertTrue(d1.action === "apply" && d1.notice.rate === 8.14 && d1.superseded.length === 1 && d1.superseded[0].rate === 9.82);
+    assertTrue(S.decideSurcharge([n8], { current: 8.14 }).action === "confirm");
+    const big = S.decideSurcharge([n8], { current: 11.73 }); assertTrue(big.action === "hold" && /down 31% \(\$11\.73 to \$8\.14 per m³\) — more than 25%/.test(big.reason), big.reason);
+    const held = S.decideSurcharge([n24, { ...nj, issued: "2026-12-09", receivedAt: "2026-12-09T00:00:00.000Z" }], { current: 9.82 }); assertTrue(held.action === "hold" && /no \$\/m³ figure/.test(held.reason), "an unreadable NEWEST notice is never papered over with an older figure");
+    const rec = S.surchargeRecordAfter(null, { ...d1, from: 9.82, to: 8.14, docId: "rd_1" }, { at: "2026-12-10T03:00:00.000Z", by: "cron" });
+    assertTrue(rec.applied.length === 1 && rec.applied[0].from === 9.82 && rec.applied[0].to === 8.14 && rec.applied[0].kind === "apply" && rec.handled.d8.outcome === "applied" && rec.handled.n24.outcome === "superseded" && rec.lastNotice.rate === 8.14 && rec.checking === null && rec.lastCheckAt === "2026-12-10T03:00:00.000Z");
+    assertTrue(S.decideSurcharge([n24], { current: 8.14, record: rec }).action === "none", "an older notice never overwrites a newer one");
+    assertTrue(S.decideSurcharge([S.readSurchargeNotice(dec8again)], { current: 8.14, record: rec }).action === "none", "the second forward of the same notice does nothing");
+    assertTrue(S.decideSurcharge([S.readSurchargeNotice(direct)], { current: 8.14, record: rec }).action === "apply", "the next fortnight's notice is taken");
+    assertTrue(S.decideSurcharge([], { current: 8.14, record: rec }).action === "none");
+    assertTrue(S.SURCHARGE_BIG_MOVE === 0.25 && /const RATE_DOC_BIG_MOVE = 0\.25;/.test(fs.readFileSync(new URL("../portal/rates-docs.js", import.meta.url), "utf8")), "the 25% hold is the supplier-document rule's own threshold");
+    assertTrue(S.surchargeLockHeld({ checking: { at: "2026-12-10T03:00:00.000Z" } }, new Date("2026-12-10T03:02:00.000Z")) && !S.surchargeLockHeld({ checking: { at: "2026-12-10T03:00:00.000Z" } }, new Date("2026-12-10T03:04:00.000Z")));
+    assertTrue(!!S.surchargeAutoHold(rec, new Date("2026-12-10T03:20:00.000Z")) && !S.surchargeAutoHold(rec, new Date("2026-12-10T03:31:00.000Z")));
+  });
+  check("Surcharge notice: applying writes the library exactly as a supplier document does — the row, its validity date and the record — and Quotes reads it as an ordinary library change that every open project is ASKED about", () => {
+    const lib = { global: { concreteSurchargePerM3: 9.82, wasteConcrete: 0.03 }, validity: { "Minimum cartage": "2027-01-01" }, rateDocs: [{ id: "rd_old", appliedAt: "2026-11-27T00:00:00.000Z", keepOlder: false, rows: [{ id: S.SURCHARGE_ROW_ID, to: 9.82 }] }], concreteGrade: { "32 mpa": { cost: 300 } } };
+    const n8 = S.readSurchargeNotice(dec8);
+    const out = S.applySurchargeToLibrary(lib, n8, { at: "2026-12-10T03:00:00.000Z" });
+    assertTrue(out.from === 9.82 && out.to === 8.14 && out.changed && out.library.global.concreteSurchargePerM3 === 8.14 && out.library.global.wasteConcrete === 0.03 && out.library.validity["Production & transport surcharge"] === "2026-12-24" && out.library.validity["Minimum cartage"] === "2027-01-01" && out.library.concreteGrade["32 mpa"].cost === 300 && out.library.updatedAt === "2026-12-10T03:00:00.000Z");
+    assertTrue(lib.global.concreteSurchargePerM3 === 9.82 && lib.rateDocs.length === 1, "the library passed in is never mutated");
+    const r = out.record;
+    assertTrue(out.library.rateDocs.length === 2 && r.supplier === "Holcim Australia" && r.auto === true && r.keepOlder === false && r.keepBefore === "2026-12-10" && r.validUntil === "2026-12-24" && r.issued === "2026-12-08" && r.rows.length === 1 && r.rows[0].id === "global::concreteSurchargePerM3" && r.rows[0].from === 9.82 && r.rows[0].to === 8.14 && r.source.mailIds[0] === "d8" && Array.isArray(r.notApplied) && r.notes.length === 2, JSON.stringify(r));
+    assertTrue(S.SURCHARGE_LIBRARY_KEY === RLS.RATES_LIBRARY_KEY && S.melbourneDay("2026-12-10T14:30:00.000Z") === "2026-12-11", "the record's day is Melbourne's");
+    // Quotes: the rate and its validity follow; no "older work keeps its figures" tag, so the change is asked project by project
+    const key = rateKey("CONCRETE", "Production & transport surcharge", "m3");
+    const ups = RLS.pendingRateUpdates({ [key]: { unitCost: 9.82, validUntil: "2026-12-11" } }, out.library);
+    const price = ups.find((u) => u.key === key && u.price !== undefined), valid = ups.find((u) => u.key === key && u.validUntil !== undefined);
+    assertTrue(price && price.price === 8.14 && price.from === 9.82 && price.keepBefore === undefined && valid && valid.validUntil === "2026-12-24", JSON.stringify(ups));
+    assertTrue(RLS.libraryDocMoves(out.library).get(S.SURCHARGE_ROW_ID).docId === r.id && RLS.libraryDocMoves(out.library).get(S.SURCHARGE_ROW_ID).keepOlder === false);
+    // the page's own module reads the record: governed row, validity state
+    const RD = {}; runInNewContext(fs.readFileSync(new URL("../portal/rates-docs.js", import.meta.url), "utf8"), RD, { filename: "rates-docs.js" });
+    const st = RD.rateDocStatus(out.library, "2026-12-10"); const mine = st.find((d) => d.id === r.id);
+    assertTrue(mine && mine.current === 1 && mine.state === "expiring" && st.find((d) => d.id === "rd_old").state === "superseded", JSON.stringify(st.map((d) => [d.id, d.state])));
+    // the words
+    const rec = S.surchargeRecordAfter(null, { action: "apply", notice: n8, superseded: [], from: 9.82, to: 8.14 }, { at: "2026-12-10T03:00:00.000Z" });
+    assertTrue(S.surchargeLine(rec.applied[0]) === "Holcim production & transport surcharge down to $8.14 per m3 (was $9.82) (Holcim's notice of 8 Dec 2026). The Rates Library is updated and Quotes follows. Next review by 24 Dec 2026.", S.surchargeLine(rec.applied[0]));
+    assertTrue(/^[\x20-\x7e]+$/.test(S.surchargeSmsText(rec.applied[0])) && S.surchargeSmsText(rec.applied[0]).length <= 300 && /needs a look: .*Nothing was changed\.$/.test(S.surchargeLine({ kind: "hold", reason: "it states no figure", issued: "2026-12-08" })));
+    assertTrue(S.surchargeSmsOn({ SURCHARGE_SMS: "on" }) && !S.surchargeSmsOn({}) && !S.surchargeSmsOn({ SURCHARGE_SMS: "off" }), "texts are off until SURCHARGE_SMS is switched on");
+  });
+  await checkAsync("Surcharge function: a check reads the unread notices, writes the newest clear figure to the library with a CONDITIONAL update (someone's edit in between is kept), records it, texts only when switched on; a second check does nothing; an unreadable notice is held and one click settles it; refusals", async () => {
+    const stored = { email: "projects@gradcon.com.au", refresh: G.encryptText("1//r", genv) };
+    const gm = (m) => ({ id: m.id, threadId: m.threadId, internalDate: String(Date.parse(m.date)), snippet: m.body.slice(0, 80), labelIds: [], payload: { headers: [{ name: "From", value: m.from }, { name: "Subject", value: m.subject }, { name: "Date", value: m.date }], parts: [{ mimeType: "text/plain", body: { data: Buffer.from(m.body).toString("base64url") } }] } });
+    let mail = { d8: gm(dec8), d8b: gm(dec8again), n24: gm(nov24), h1: gm(heidel) };
+    const kv = { "gradcon-google-mail": { value: stored, updated_at: "2026-10-01T00:00:00Z" }, "gradcon-rates-library": { value: { global: { concreteSurchargePerM3: 9.82, marginPct: 0.15 }, validity: { "Production & transport surcharge": "2026-12-11" }, rateDocs: [], concreteGrade: { "32 mpa": { cost: 300 } } }, updated_at: "2026-11-27T00:48:05.926+00:00" } };
+    const calls = []; let raceOnce = true, fullReads = 0, queries = [];
+    const fetchMock = async (url, init = {}) => { const u = String(url); const method = (init.method || "GET").toUpperCase(); calls.push(`${method} ${u.replace(/^https:\/\/[^/]+/, "")}`);
+      if (/oauth2\.googleapis\.com\/token/.test(u)) return { ok: true, json: async () => ({ access_token: "at", expires_in: 3600 }) };
+      let m = /estimator_kv\?key=eq\.([^&]+)(?:&updated_at=eq\.([^&]+))?/.exec(u);
+      if (m && method === "GET") { const k = decodeURIComponent(m[1]); return { ok: true, json: async () => (kv[k] ? [kv[k]] : []) }; }
+      if (m && method === "PATCH") { const k = decodeURIComponent(m[1]); const stamp = decodeURIComponent(m[2] || "");
+        if (k === "gradcon-rates-library" && raceOnce) { raceOnce = false; kv[k] = { value: { ...kv[k].value, concreteGrade: { "32 mpa": { cost: 310 } } }, updated_at: "2026-12-10T02:59:59.000+00:00" }; }   // someone saves the library between the read and the write
+        if (!kv[k] || kv[k].updated_at !== stamp) return { ok: true, json: async () => [] };
+        const b = JSON.parse(init.body); kv[k] = { value: b.value, updated_at: b.updated_at }; return { ok: true, json: async () => [{ key: k }] }; }
+      if (/\/rest\/v1\/estimator_kv$/.test(u) && method === "POST") { const b = JSON.parse(init.body); const ignore = /ignore-duplicates/.test(String((init.headers || {}).Prefer || "")); if (ignore && kv[b.key]) return { ok: true, json: async () => [] }; kv[b.key] = { value: b.value, updated_at: b.updated_at }; return { ok: true, json: async () => [{ key: b.key }] }; }
+      if (/\/messages\?/.test(u)) { queries.push(decodeURIComponent(u.split("q=")[1] || "").replace(/\+/g, " ")); return { ok: true, json: async () => ({ messages: Object.keys(mail).filter((id) => id !== "h1").map((id) => ({ id })) }) }; }
+      m = /\/messages\/([^/?]+)\?format=(metadata|full)/.exec(u); if (m) { const msg = mail[m[1]]; if (!msg) return { ok: false, status: 404, json: async () => ({}) }; if (m[2] === "full") fullReads += 1; if (m[2] === "metadata") { const { payload, ...rest } = msg; return { ok: true, json: async () => ({ ...rest, payload: { headers: payload.headers } }) }; } return { ok: true, json: async () => msg }; }
+      return { ok: false, status: 404, json: async () => ({}) }; };
+    G.resetTokenCache();
+    const texts = [];
+    const now = new Date("2026-12-10T03:00:00.000Z");
+    // refusals first
+    assertTrue((await SF.runSurcharge({ action: "nope" }, genv, fetchMock)).status === 400);
+    assertTrue((await SF.runSurcharge({ action: "check" }, {}, fetchMock)).status === 503, "no Google configuration → 503, never a guess");
+    const st0 = await SF.runSurcharge({ action: "status" }, genv, fetchMock); assertTrue(st0.status === 200 && st0.body.record.applied.length === 0 && st0.body.sms.on === false && st0.body.configured === true);
+    // the check
+    const first = await SF.runSurcharge({ action: "check", by: "test" }, genv, fetchMock, { now: () => now, sendSms: async (l) => { texts.push(...l); return l.map(() => ({ ok: true })); } });
+    assertTrue(first.status === 200 && first.body.action === "apply" && first.body.changed === true && /down to \$8\.14 per m3 \(was \$9\.82\)/.test(first.body.line), JSON.stringify(first.body).slice(0, 400));
+    assertTrue(/newer_than:35d/.test(queries[0]) && /production and transport surcharge/.test(queries[0]) && fullReads === 3, `the mailbox is searched for the notices and each unread one is read once (${fullReads})`);
+    const lib = kv["gradcon-rates-library"].value;
+    assertTrue(lib.global.concreteSurchargePerM3 === 8.14 && lib.global.marginPct === 0.15 && lib.validity["Production & transport surcharge"] === "2026-12-24" && lib.rateDocs.length === 1 && lib.rateDocs[0].auto === true && lib.rateDocs[0].rows[0].from === 9.82, JSON.stringify(lib.global));
+    assertTrue(lib.concreteGrade["32 mpa"].cost === 310, "the edit someone saved between the read and the write is kept — the write was redone on their copy");
+    assertTrue(calls.filter((c) => /^PATCH .*gradcon-rates-library/.test(c)).length === 2 && calls.filter((c) => /^PATCH .*gradcon-rates-library/.test(c)).every((c) => /updated_at=eq\./.test(c)) && !calls.some((c) => /^POST \/rest\/v1\/estimator_kv$/.test(c) && false), "every library write is conditional on the row's stamp");
+    const rec = kv["gradcon-surcharge-watch"].value;
+    assertTrue(rec.applied.length === 1 && rec.applied[0].to === 8.14 && rec.applied[0].from === 9.82 && rec.applied[0].docId === lib.rateDocs[0].id && rec.checking === null && rec.handled.d8b.outcome === "applied" && rec.handled.d8 && rec.handled.n24.outcome === "superseded" && rec.lastResult.action === "apply" && rec.lastResult.sms === null, JSON.stringify(rec.handled));
+    assertTrue(texts.length === 0, "no text is sent while SURCHARGE_SMS is off");
+    assertTrue(!calls.some((c) => /gmail.*(send|modify|trash|labels)/i.test(c)), "the mailbox is only read");
+    // a second check: nothing to read, nothing written to the library
+    const libStamp = kv["gradcon-rates-library"].updated_at; fullReads = 0;
+    const second = await SF.runSurcharge({ action: "check", by: "test" }, genv, fetchMock, { now: () => new Date("2026-12-10T06:00:00.000Z") });
+    assertTrue(second.body.action === "none" && fullReads === 0 && kv["gradcon-rates-library"].updated_at === libStamp, JSON.stringify(second.body).slice(0, 200));
+    // a tab asking on its own inside the half hour is stood down; a running check holds the lock
+    const auto = await SF.runSurcharge({ action: "check", auto: true, by: "portal" }, genv, fetchMock, { now: () => new Date("2026-12-10T06:10:00.000Z") });
+    assertTrue(auto.body.skipped === "checked a few minutes ago" && auto.body.record === undefined);
+    kv["gradcon-surcharge-watch"].value = { ...kv["gradcon-surcharge-watch"].value, checking: { at: "2026-12-10T07:00:00.000Z", by: "cron" } };
+    assertTrue((await SF.runSurcharge({ action: "check", by: "test" }, genv, fetchMock, { now: () => new Date("2026-12-10T07:01:00.000Z") })).body.skipped === "another check is running");
+    kv["gradcon-surcharge-watch"].value = { ...kv["gradcon-surcharge-watch"].value, checking: null };
+    // the next fortnight: the rate is in a picture → held, the library untouched, a text when switched on
+    mail = { ...mail, p1: gm({ ...jun23, id: "p1", threadId: "tp1", subject: "Fwd: Update: Production and Transport Surcharge", date: "2026-12-22T22:00:00.000Z", body: jun23.body.replace("23 June 2026 at 4:17:24 pm AEST", "22 December 2026 at 2:00:00 pm AEDT").replace("> 23 June 2026", "> 22 December 2026") }) };
+    const third = await SF.runSurcharge({ action: "check", by: "cron" }, { ...genv, SURCHARGE_SMS: "on" }, fetchMock, { now: () => new Date("2026-12-23T00:00:00.000Z"), sendSms: async (l) => { texts.push(...l); return l.map(() => ({ ok: true })); } });
+    assertTrue(third.body.action === "hold" && /no \$\/m³ figure/.test(third.body.reason) && kv["gradcon-rates-library"].value.global.concreteSurchargePerM3 === 8.14 && kv["gradcon-rates-library"].updated_at === libStamp, JSON.stringify(third.body).slice(0, 300));
+    assertTrue(texts.length === 2 && texts[0].role === "copy" && texts[1].role === "grady" && /needs a look/.test(texts[0].text) && /Nothing was changed/.test(texts[0].text) && third.body.sms.sent === 2, JSON.stringify(texts));
+    const held = kv["gradcon-surcharge-watch"].value.held; assertTrue(held.length === 1 && held[0].messageId === "p1" && held[0].current === 8.14);
+    // a held notice with figures is settled by a person: only a figure the notice states is taken
+    const recH = kv["gradcon-surcharge-watch"].value; recH.held = [{ ...recH.held[0], figures: [{ rate: 7.9, negated: false }, { rate: 17.9, negated: true }] }];
+    assertTrue((await SF.runSurcharge({ action: "apply", messageId: "p1", rate: 5 }, genv, fetchMock, { now: () => new Date("2026-12-23T01:00:00.000Z") })).status === 400, "a figure the notice does not state is refused");
+    assertTrue((await SF.runSurcharge({ action: "apply", messageId: "zz", rate: 7.9 }, genv, fetchMock)).status === 404);
+    const pick = await SF.runSurcharge({ action: "apply", messageId: "p1", rate: 7.9, by: "projects" }, genv, fetchMock, { now: () => new Date("2026-12-23T01:00:00.000Z") });
+    assertTrue(pick.status === 200 && kv["gradcon-rates-library"].value.global.concreteSurchargePerM3 === 7.9 && kv["gradcon-surcharge-watch"].value.held.length === 0 && kv["gradcon-surcharge-watch"].value.applied.slice(-1)[0].picked === true && kv["gradcon-rates-library"].value.rateDocs.length === 2 && /projects \(picked\)/.test(kv["gradcon-rates-library"].value.rateDocs[1].by), JSON.stringify(pick.body).slice(0, 300));
+    // a library that cannot be read is never treated as empty
+    const down = async (url, init) => (/gradcon-rates-library/.test(String(url)) && (!init || !init.method || init.method === "GET") ? { ok: false, status: 500, json: async () => ({}) } : fetchMock(url, init));
+    mail = { ...mail, dir: gm(direct) };
+    const bad = await SF.runSurcharge({ action: "check", by: "test" }, genv, down, { now: () => new Date("2026-12-24T00:00:00.000Z") });
+    assertTrue(bad.status === 502 && /nothing was changed/.test(bad.body.error) && kv["gradcon-rates-library"].value.global.concreteSurchargePerM3 === 7.9 && !kv["gradcon-surcharge-watch"].value.handled.dir, "…and the notice is left unread for the next check");
+  });
+  check("Surcharge: the wiring — four once-a-day cron entries on the function, the portal's band, auto check and Settings block, and the library pulled from the cloud into every browser", () => {
+    const vj = JSON.parse(fs.readFileSync(new URL("../vercel.json", import.meta.url), "utf8"));
+    const cr = vj.crons.filter((c) => c.path === "/api/surcharge");
+    assertTrue(cr.length === 4 && cr.every((c) => /^\d{1,2} \d{1,2} \* \* \*$/.test(c.schedule)) && new Set(cr.map((c) => c.schedule)).size === 4 && vj.crons.length <= 100 && vj.functions["api/surcharge.js"].maxDuration === 60, "once-a-day expressions only (a Hobby plan refuses anything else), under the 100-entry limit");
+    assertTrue(fs.readdirSync(new URL("../api/", import.meta.url)).filter((f) => /\.js$/.test(f) && !f.startsWith("_")).length <= 12, "a Hobby deployment takes at most 12 functions");
+    const fn = fs.readFileSync(new URL("../api/surcharge.js", import.meta.url), "utf8");
+    assertTrue(/isCronCall\(req\)/.test(fn) && /own !== true/.test(fn) && /writeRowIfUnchanged\(SURCHARGE_LIBRARY_KEY, out\.library, row\.stamp/.test(fn) && !/sendMessage|gmail\.send|modify/.test(fn), "cron or the portal only; the library write is conditional; nothing is sent to Google");
+    const shell = fs.readFileSync(new URL("../portal/portal-shell.html", import.meta.url), "utf8");
+    ["welcome-surcharge", "surcharge-applied", "surcharge-held", "surcharge-use", "surcharge-dismiss", "settings-surcharge", "surcharge-check-now", "surcharge-sms-line"].forEach((id) => assertTrue(shell.includes(id), `${id} is in the shell`));
+    assertTrue(/function pullRatesLibrary\(force\)/.test(shell) && /function libraryPullNeeded\(cloudStamp, local\)/.test(shell) && /window\.gradconLibraryPull = \{/.test(shell) && /pullRatesLibrary\(false\);\s*\/\/ the library every app prices by/.test(shell), "the library pull runs with the welcome screen");
+    assertTrue(/select=updated_at&key=eq\.' \+ LIB_KEY/.test(shell), "the pull asks for the stamp first — bytes, not the row");
+    assertTrue(!/localStorage\.setItem\(LIB_KEY \+ '__syncedAt'/.test(shell), "the library page's own sync stamp is never written by the shell");
+    // the pure decision, run out of the page
+    const m = /function stampMsOf\(v\)\{[^\n]*\}\n[\s\S]*?function libraryPullNeeded\(cloudStamp, local\)\{[\s\S]*?\n  \}/.exec(shell); assertTrue(!!m, "libraryPullNeeded in the shell");
+    const need = new Function(m[0] + "\nreturn libraryPullNeeded;")();
+    assertTrue(need("2026-12-10T03:00:00.5+00:00", { has: false }) === true, "a browser with no library takes the cloud's");
+    assertTrue(need("2026-12-10T03:00:00.5+00:00", { has: true, syncedAt: "2026-11-27T00:48:05.926Z", updatedAt: "2026-11-27T00:48:05.900Z" }) === true, "a newer cloud copy is taken");
+    assertTrue(need("2026-11-27T00:48:05.926+00:00", { has: true, syncedAt: "2026-11-27T00:48:05.926Z" }) === false, "the same copy in Postgres's spelling of the stamp is not pulled again");
+    assertTrue(need("2026-12-10T03:00:00Z", { has: true, pulledAt: "2026-12-10T03:00:00.000+00:00" }) === false && need("2026-12-10T03:00:00Z", { has: true, updatedAt: "2026-12-10T03:05:00Z" }) === false, "already pulled; an edit made here that the cloud has not taken is never replaced");
+    assertTrue(need("", { has: true }) === false && need(null, { has: false }) === false, "a stamp that could not be read pulls nothing");
+  });
+}
 
 if (process.exitCode) {
   console.error("\nSome checks FAILED — see above.");

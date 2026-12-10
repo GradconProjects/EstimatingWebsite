@@ -410,6 +410,12 @@
   .upcoming-row .due.warm{ background:#fff3d6; color:#8a5a00; }
   .upcoming-row .due.done{ background:#e8f0ea; color:#2f5e3a; }
   .welcome-inbox .eyebrow::before{ background:#0ea5e9; }
+  .welcome-surcharge .eyebrow::before{ background:#f59e0b; }
+  .surcharge-row{ cursor:default; flex-wrap:wrap; }
+  .surcharge-row.held{ border-color:#f59e0b; background:#fffbeb; }
+  .surcharge-row button, #welcome-surcharge-foot button{ font:inherit; font-size:12px; padding:3px 10px; border:1px solid var(--line); border-radius:999px; background:#fff; cursor:pointer; margin-left:6px; }
+  .surcharge-row button:hover, #welcome-surcharge-foot button:hover{ border-color:var(--accent); }
+  .surcharge-row a{ font-size:12px; margin-left:8px; }
   .inbox-row .name small{ font-weight:500; color:var(--muted); }
   #welcome-inbox-foot button{ margin-left:10px; font:inherit; font-size:12px; padding:3px 10px; border:1px solid var(--line); border-radius:999px; background:#fff; cursor:pointer; }
   #welcome-inbox-foot button:hover{ border-color:var(--accent); }
@@ -605,6 +611,12 @@
     <div class="eyebrow">New from the inbox</div>
     <div class="upcoming-list" id="welcome-inbox-list"></div>
     <div class="upcoming-last" id="welcome-inbox-foot"></div>
+  </div>
+
+  <div class="welcome-upcoming welcome-surcharge" id="welcome-surcharge" hidden data-testid="welcome-surcharge">
+    <div class="eyebrow">Concrete surcharge — from Holcim's notice</div>
+    <div class="upcoming-list" id="welcome-surcharge-list"></div>
+    <div class="upcoming-last" id="welcome-surcharge-foot"></div>
   </div>
 
   <div class="welcome-recent" id="welcome-recent" hidden>
@@ -893,6 +905,8 @@
     <div id="settings-drive" class="field"><span class="ai-result">Checking…</span></div>
     <p class="sub" style="margin-top:8px;"><b>Tender inbox scan</b> — every 15 minutes from 7 am to 9 pm Melbourne (an hour earlier in winter), and every 3 minutes while someone is signed in to the portal, the app reads this mailbox for requests for tender or quote — and for a request a colleague at Gradcon sends the estimators (a takeoff, something to measure or price) — and makes each one a <b>Queued</b> project in Quotes: name and client from the email, deadline from the email or 14 days from receipt, the email's drawings and documents copied under the project's Files. The same email, thread or address never makes a second project. A tender sent to grady@ is picked up when it is forwarded or copied to projects@ (the original sender becomes the client). Read-only — nothing is labelled, moved or sent.</p>
     <div id="settings-inbox" class="field"><span class="ai-result">Checking…</span></div>
+    <p class="sub" style="margin-top:8px;"><b>Concrete surcharge</b> — Holcim's fortnightly "Production and Transport Surcharge" notice is read from this mailbox (at 8 am, 11 am, 2 pm and 5 pm Melbourne, and while someone is signed in). A notice that states one clear $/m³ figure is written to the Rates Library with its next-review date, Quotes follows, and each open project is asked about the change. A notice that cannot be read with certainty — the rate in a picture, two figures, or a move of more than 25% — changes nothing and waits here and on the dashboard. Read-only on the mailbox.</p>
+    <div id="settings-surcharge" class="field" data-testid="settings-surcharge"><span class="ai-result">Checking…</span></div>
 
     <div class="settings-section">Quotes — pricing</div>
     <div class="settings-grid">
@@ -2228,6 +2242,162 @@
   document.addEventListener('visibilitychange', function(){ if(!document.hidden) inboxAutoScan(false); });
   window.gradconInboxAuto = { scan: inboxAutoScan, due: inboxAutoDue, everyMs: INBOX_AUTO_MS, key: INBOX_AUTO_KEY }; // test seam
 
+  // ----- the Rates Library reaches EVERY browser from the cloud (10 Dec 2026). Quotes, the Cost Planner and Estimates read the
+  // library from this browser's own copy, and until now only the Rates Library PAGE ever refreshed that copy — so a figure
+  // changed in the library reached Quotes only in a browser that had the library page open. Found on the day: the library said
+  // $9.82/m³ for the Holcim surcharge and sixteen finish rates at their new figures while Quotes was still pricing on $11.73 and
+  // the old ones. The shell now asks the cloud for the library's STAMP (a few bytes) on sign-in, on focus and every few minutes,
+  // and reads the row only when it is newer than what this browser holds. It never replaces an edit made here that the cloud
+  // has not taken yet, and it leaves the library page's own sync stamp alone (the page still does its own pull).
+  var LIB_KEY = 'gradcon-rates-library', LIB_PULLED_KEY = 'gradcon-rates-library__pulledAt', LIB_PULL_MS = 5 * 60 * 1000;
+  var libPullBusy = false, libPullLast = 0, libPullResult = null;
+  var LIB_PULL_ON = !/^(localhost|127\.0\.0\.1)$/.test(location.hostname);   // a local copy of the app is never fed live rates on its own
+  function stampMsOf(v){ var n = Date.parse(String(v || '')); return isFinite(n) ? n : 0; }
+  /** Pure: should this browser take the cloud's library? local = {pulledAt, syncedAt, updatedAt, has}. */
+  function libraryPullNeeded(cloudStamp, local){
+    var c = stampMsOf(cloudStamp); if(!c) return false;
+    local = local || {};
+    if(!local.has) return true;                                                      // nothing here yet
+    if(c <= Math.max(stampMsOf(local.pulledAt), stampMsOf(local.syncedAt))) return false;   // this browser already holds that copy
+    if(stampMsOf(local.updatedAt) > c + 2000) return false;                           // an edit made here the cloud has not taken yet
+    return true;
+  }
+  function localLibraryFacts(){
+    var raw = null, out = { has:false, pulledAt:'', syncedAt:'', updatedAt:'' };
+    try{ raw = localStorage.getItem(LIB_KEY); out.pulledAt = localStorage.getItem(LIB_PULLED_KEY) || ''; out.syncedAt = localStorage.getItem(LIB_KEY + '__syncedAt') || ''; }catch(err){}
+    if(raw){ out.has = true; try{ out.updatedAt = (JSON.parse(raw) || {}).updatedAt || ''; }catch(err){} }
+    out.raw = raw; return out;
+  }
+  function pullRatesLibrary(force){
+    if(libPullBusy) return Promise.resolve(null);
+    if(!force){
+      if(!LIB_PULL_ON || !currentUser || document.hidden || window.gradconHostingOff) return Promise.resolve(null);
+      if(Date.now() - libPullLast < LIB_PULL_MS) return Promise.resolve(null);
+    }
+    libPullBusy = true; libPullLast = Date.now();
+    var done = function(v){ libPullBusy = false; libPullResult = v; return v; };
+    return cloudGet('/rest/v1/estimator_kv?select=updated_at&key=eq.' + LIB_KEY).then(function(rows){
+      var stamp = Array.isArray(rows) && rows[0] && rows[0].updated_at;   // null = could not be read, [] = no row: either way nothing is taken
+      var local = localLibraryFacts();
+      if(!stamp || !libraryPullNeeded(stamp, local)) return done({ pulled:false, stamp: stamp || null });
+      return cloudGet('/rest/v1/estimator_kv?select=value,updated_at&key=eq.' + LIB_KEY).then(function(rows2){
+        var row = Array.isArray(rows2) && rows2[0];
+        if(!row || !row.value || typeof row.value !== 'object' || !row.value.global) return done({ pulled:false, stamp: stamp });   // never an empty library over a real one
+        if(!libraryPullNeeded(row.updated_at, localLibraryFacts())) return done({ pulled:false, stamp: row.updated_at });
+        var raw = JSON.stringify(row.value), changed = raw !== local.raw;
+        try{ if(changed) localStorage.setItem(LIB_KEY, raw); localStorage.setItem(LIB_PULLED_KEY, row.updated_at); }
+        catch(err){ return done({ pulled:false, stamp: row.updated_at, error:'storage' }); }
+        return done({ pulled: changed, stamp: row.updated_at });
+      });
+    }).catch(function(){ return done(null); });
+  }
+  setInterval(function(){ pullRatesLibrary(false); }, 60 * 1000);
+  document.addEventListener('visibilitychange', function(){ if(!document.hidden) pullRatesLibrary(false); });
+  window.addEventListener('focus', function(){ pullRatesLibrary(false); });
+  window.gradconLibraryPull = { run: function(){ return pullRatesLibrary(true); }, needed: libraryPullNeeded, last: function(){ return libPullResult; }, on: LIB_PULL_ON, key: LIB_PULLED_KEY }; // test seam
+
+  // ----- the Holcim production & transport surcharge is followed from the mailbox (Boma, 10 Dec 2026: "automatically get
+  // transport and production surcharge from the email and update accordingly and inform"). api/surcharge.js does the reading
+  // and the writing; here: the band that TELLS (what changed, from which notice; a notice that needs a look, with one click to
+  // settle it), a check while someone is signed in (the server throttles it), and the Settings block.
+  var SURCHARGE_RECORD = null, SUR_AUTO_MS = 30 * 60 * 1000, SUR_AUTO_KEY = 'gradcon-surcharge-auto-at', surAutoBusy = false, SUR_SEEN_PREFIX = 'gradcon-surcharge-seen:';
+  var SUR_MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  function surDay(iso){ var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || '')); return m ? (Number(m[3]) + ' ' + SUR_MONTHS[Number(m[2]) - 1] + ' ' + m[1]) : ''; }
+  function surMoney(n){ return '$' + Number(n).toFixed(2); }
+  function surSeenKey(){ return SUR_SEEN_PREFIX + String(currentUser || '').split('@')[0].toLowerCase(); }
+  function surSeen(){ try{ return localStorage.getItem(surSeenKey()) || ''; }catch(err){ return ''; } }
+  function surBy(){ return String(currentUser || 'manual').split('@')[0]; }
+  /** Pure: what the band shows — the changes since this account's Dismiss, and every notice still waiting. */
+  function surchargeBandRows(rec, seen){
+    rec = rec || {};
+    var applied = (rec.applied || []).filter(function(a){ return a && a.kind === 'apply' && (!seen || String(a.at) > seen); }).slice().reverse();
+    return { applied: applied, held: (rec.held || []).slice().reverse() };
+  }
+  function paintSurchargeBand(record){
+    var host = document.getElementById('welcome-surcharge'); if(!host) return;
+    if(record) SURCHARGE_RECORD = record;
+    if(!SURCHARGE_RECORD){
+      fetch('/api/surcharge', { headers:{ accept:'application/json' } }).then(function(r){ return r.ok ? r.json() : null; }).then(function(d){ if(d && d.record) paintSurchargeBand(d.record); }).catch(function(){});
+      return;
+    }
+    var rec = SURCHARGE_RECORD, now = new Date(), rows = surchargeBandRows(rec, surSeen());
+    if(!rows.applied.length && !rows.held.length){ host.hidden = true; return; }
+    host.hidden = false;
+    var html = rows.held.map(function(h){
+      var figs = (h.figures || []).filter(function(f){ return !f.negated; }).map(function(f){ return f.rate; }).filter(function(v, i, a){ return a.indexOf(v) === i; });
+      return '<div class="upcoming-row surcharge-row held" data-testid="surcharge-held" data-mid="' + escapeHtml(h.messageId) + '">' +
+        '<span class="name">Holcim\'s notice' + (h.issued ? ' of ' + escapeHtml(surDay(h.issued)) : '') + ' needs a look <small>· nothing was changed' + (h.current != null ? ' — the library holds ' + surMoney(h.current) + ' per m³' : '') + '</small></span>' +
+        '<span class="status">' + escapeHtml(h.reason || 'It could not be read with certainty.') + '</span>' +
+        figs.map(function(v){ return '<button type="button" data-testid="surcharge-use" data-sur-apply="' + v + '" data-mid="' + escapeHtml(h.messageId) + '">Use ' + surMoney(v) + '</button>'; }).join('') +
+        '<a href="https://mail.google.com/mail/u/0/#all/' + encodeURIComponent(h.messageId) + '" target="_blank" rel="noopener">Open the email</a></div>';
+    }).join('') + rows.applied.map(function(a){
+      return '<div class="upcoming-row surcharge-row" data-testid="surcharge-applied">' +
+        '<span class="name">Holcim production &amp; transport surcharge <b>' + (a.from != null ? surMoney(a.from) + ' → ' : '') + surMoney(a.to) + '</b> per m³</span>' +
+        '<span class="status">' + (a.issued ? 'Holcim\'s notice of ' + escapeHtml(surDay(a.issued)) + ' · ' : '') + 'updated ' + escapeHtml(whenLabel(a.at, now)) + (a.picked ? ' (picked by ' + escapeHtml(a.by || 'hand') + ')' : ' on its own') + (a.nextUpdate ? ' · next review by ' + escapeHtml(surDay(a.nextUpdate)) : '') + '</span></div>';
+    }).join('');
+    document.getElementById('welcome-surcharge-list').innerHTML = html;
+    document.getElementById('welcome-surcharge-foot').innerHTML = 'The Rates Library is updated, Quotes follows, and each open project is asked about the change' + (rec.lastCheckAt ? ' · mailbox checked ' + escapeHtml(whenLabel(rec.lastCheckAt, now)) : '') +
+      ' <button type="button" id="welcome-surcharge-library" data-testid="surcharge-open-library">Open the Rates Library</button>' + (rows.applied.length ? '<button type="button" id="welcome-surcharge-dismiss" data-testid="surcharge-dismiss">Dismiss</button>' : '') + '<span id="welcome-surcharge-note" data-testid="surcharge-note" style="margin-left:8px;"></span>';
+  }
+  function surchargePost(body){
+    return fetch('/api/surcharge', { method:'POST', headers:{ 'content-type':'application/json', accept:'application/json' }, body: JSON.stringify(body) })
+      .then(function(r){ return r.json().then(function(d){ return { ok:r.ok, d:d || {} }; }, function(){ return { ok:false, d:{ error: r.status === 402 ? 'The app\'s hosting is switched off (402).' : 'The server did not answer (' + r.status + ').' } }; }); });
+  }
+  document.getElementById('welcome-surcharge').addEventListener('click', function(e){
+    if(e.target.closest('#welcome-surcharge-dismiss')){ try{ localStorage.setItem(surSeenKey(), new Date().toISOString()); }catch(err){} paintSurchargeBand(); return; }
+    if(e.target.closest('#welcome-surcharge-library')){ var t = document.querySelector('.panel-btn[data-target="rateslibrary"]'); if(t) t.click(); return; }
+    var b = e.target.closest('[data-sur-apply]'); if(!b) return;
+    var note = document.getElementById('welcome-surcharge-note'); b.disabled = true; if(note) note.textContent = 'Updating the Rates Library…';
+    surchargePost({ action:'apply', messageId: b.getAttribute('data-mid'), rate: Number(b.getAttribute('data-sur-apply')), by: surBy() }).then(function(x){
+      if(!x.ok){ b.disabled = false; if(note) note.textContent = x.d.error || 'It could not be applied.'; return; }
+      paintSurchargeBand(x.d.record); pullRatesLibrary(true); paintSurchargeSettings();
+    }).catch(function(){ b.disabled = false; if(note) note.textContent = 'The server could not be reached.'; });
+  });
+  function surchargeAutoDue(now){ var last = 0; try{ last = Number(localStorage.getItem(SUR_AUTO_KEY)) || 0; }catch(err){} return (now || Date.now()) - last >= SUR_AUTO_MS; }
+  function surchargeAutoCheck(force){
+    if(!currentUser || document.hidden || surAutoBusy || window.gradconHostingOff || window.gradconNotLive) return Promise.resolve(null);
+    if(!force && !surchargeAutoDue()) return Promise.resolve(null);
+    surAutoBusy = true; try{ localStorage.setItem(SUR_AUTO_KEY, String(Date.now())); }catch(err){}
+    return surchargePost({ action:'check', auto:true, by:'portal' }).then(function(x){
+      surAutoBusy = false; var d = x && x.ok ? x.d : null;
+      if(d && (d.changed || d.action === 'hold' || d.action === 'confirm')){ SURCHARGE_RECORD = null; paintSurchargeBand(); pullRatesLibrary(true); }
+      return d;
+    }).catch(function(){ surAutoBusy = false; return null; });
+  }
+  setInterval(function(){ surchargeAutoCheck(false); }, 5 * 60 * 1000);
+  // Settings → what the watcher last did, and "Check now"
+  var SURCHARGE_STATUS = null;
+  function loadSurchargeSettings(){
+    var host = document.getElementById('settings-surcharge'); if(!host) return;
+    host.innerHTML = '<span class="ai-result">Checking…</span>';
+    fetch('/api/surcharge', { headers:{ accept:'application/json' } }).then(function(r){ return r.ok ? r.json() : Promise.reject(new Error(String(r.status))); })
+      .then(function(d){ SURCHARGE_STATUS = d; if(d.record) SURCHARGE_RECORD = d.record; paintSurchargeSettings(); })
+      .catch(function(){ host.innerHTML = '<span class="ai-result">Not available in this build — the surcharge check runs on the Vercel deployment.</span>'; });
+  }
+  function paintSurchargeSettings(result){
+    var host = document.getElementById('settings-surcharge'); if(!host || !SURCHARGE_STATUS) return;
+    var d = SURCHARGE_STATUS, rec = SURCHARGE_RECORD || d.record || {}, now = new Date();
+    var lastA = (rec.applied || []).slice(-1)[0] || null, last = rec.lastResult || null;
+    var line = rec.lastCheckAt ? 'Mailbox checked ' + whenLabel(rec.lastCheckAt, now) + (last && last.by ? ' (' + escapeHtml(last.by) + ')' : '') + (last && last.error ? ' — ' + escapeHtml(last.error) : '') : 'Not checked yet.';
+    var cur = lastA ? '<div class="ai-result" data-testid="surcharge-last">Last notice acted on: <b>' + surMoney(lastA.to) + ' per m³</b>' + (lastA.issued ? ' — Holcim\'s notice of ' + escapeHtml(surDay(lastA.issued)) : '') + (lastA.kind === 'confirm' ? ' (the library already held it)' : lastA.from != null ? ' (was ' + surMoney(lastA.from) + ')' : '') + (lastA.nextUpdate ? ' · next review by ' + escapeHtml(surDay(lastA.nextUpdate)) : '') + '</div>' : '';
+    var held = (rec.held || []).map(function(h){ return '<div class="ai-result" style="color:#92400e" data-testid="surcharge-settings-held">Waiting: Holcim\'s notice' + (h.issued ? ' of ' + escapeHtml(surDay(h.issued)) : '') + ' — ' + escapeHtml(h.reason || '') + ' (settle it on the dashboard)</div>'; }).join('');
+    var sm = d.sms || {}, nums = [sm.to].concat(sm.copyTo || []).filter(Boolean).map(escapeHtml).join(' and ');
+    var smsLine = '<div class="ai-result" data-testid="surcharge-sms-line">Text when the surcharge changes or a notice needs a look: ' + (sm.on ? (sm.configured ? '<b>on</b> — to ' + nums : '<b>on</b>, but SMS is not configured') : '<b>off</b> — set SURCHARGE_SMS to on in the Vercel project to switch it on' + (nums ? ' (it would go to ' + nums + ')' : '')) + '</div>';
+    host.innerHTML = '<div class="ai-row"><div class="name">8 am, 11 am, 2 pm and 5 pm · and every 30 min while signed in<small>' + line + '</small></div><button type="button" id="surcharge-check-now" data-testid="surcharge-check-now"' + (d.configured === false ? ' disabled' : '') + '>Check now</button></div>' +
+      cur + held + smsLine + '<div class="ai-result" id="surcharge-check-result" data-testid="surcharge-check-result">' + escapeHtml(result || '') + '</div>';
+  }
+  document.getElementById('settings-surcharge').addEventListener('click', function(e){
+    var b = e.target.closest('#surcharge-check-now'); if(!b) return;
+    b.disabled = true; var out = document.getElementById('surcharge-check-result'); if(out) out.textContent = 'Reading the mailbox…';
+    surchargePost({ action:'check', by: surBy() }).then(function(x){
+      if(!x.ok){ if(out) out.textContent = x.d.error || 'The check failed.'; b.disabled = false; return; }
+      if(x.d.record){ SURCHARGE_RECORD = x.d.record; paintSurchargeBand(x.d.record); }
+      if(x.d.changed || x.d.action === 'confirm') pullRatesLibrary(true);
+      paintSurchargeSettings(x.d.skipped ? 'Not run — ' + x.d.skipped + '.' : x.d.line || (x.d.action === 'none' ? 'Nothing new — ' + (x.d.reason || 'no new notice') + '.' : 'Done.'));
+    }).catch(function(){ if(out) out.textContent = 'The server could not be reached.'; b.disabled = false; });
+  });
+  window.gradconSurcharge = { check: surchargeAutoCheck, due: surchargeAutoDue, rows: surchargeBandRows, paint: paintSurchargeBand, everyMs: SUR_AUTO_MS, key: SUR_AUTO_KEY }; // test seam
+
   function renderWelcome(){
     var run = ++welcomeRun; var now = new Date();
     paintStorageBadge();
@@ -2235,6 +2405,9 @@
     paintIndustryNews(false);
     paintInboxBand();
     inboxAutoScan(false);
+    pullRatesLibrary(false);        // the library every app prices by, fresh from the cloud
+    paintSurchargeBand();
+    surchargeAutoCheck(false);
     var takeoffs = seesTakeoffs(currentUser);
     var items = takeoffs ? localQuotes().concat(localTakeoffs()) : localQuotes();
     paintWelcome(items, now);
@@ -2322,6 +2495,7 @@
   function loadGoogleMail(){
     loadGoogleDrive();
     loadInboxScan();
+    loadSurchargeSettings();
     var host = document.getElementById('settings-google');
     host.innerHTML = '<span class="ai-result">Checking…</span>';
     fetch('/api/google-auth?action=status', { headers:{ accept:'application/json' } }).then(function(r){ return r.ok ? r.json() : Promise.reject(new Error(String(r.status))); }).then(function(d){

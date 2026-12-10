@@ -591,8 +591,18 @@ safety net silently. Keep all cost arithmetic in `lib/costing.js`.
   Estimates takeoff MEASURED still lands on the row as a typed figure (the
   bridge is unchanged). `HANDOVER_RULES_VER` is 3 for it: with no spoil the
   live handover books no truck days, and a tab on an older build stands down
-  rather than writing them back. `verify.mjs` covers the new element, the
-  tick, the typed figure, the older element, the trucks and the wiring;
+  rather than writing them back. **The spoil is SHOWN whenever there is a dig, and
+  priced only when ticked** (Boma, 10 Dec 2026: "include the spoil when excavation is entered as before but it
+  shouldnt add up to the pricing or a small checkbox should ask if it should be added or not"): with the tick off the
+  Soil removal row's Qty box shows the dig's spoil as a grey italic figure (`data-soil-shown`, `soilShown` in
+  `CategoryBlock` = the offer while the row is blank), its Total reads the would-be amount struck through and "not
+  priced" (`soil-not-priced`), and the small tick reads **"Add to the price"** — ticked, the figure turns amber and is
+  charged as before. `labourQuantities` returns `spoilShownM3` (the quantity to SHOW) beside `soilRemovalM3` (what is
+  priced and carted — still nothing until the tick or a typed figure); `taskRowMeta` gives the crew sheet's Remove soil
+  row `shownQty` (grey, `data-shown-qty`, "shown only" on hover) and NEVER `autoQty` from it, so no crew day is worked
+  from a shown figure and the live handover books no trucks. The print report and the exports list the line at $0,
+  "Soil removal — spoil of the dig, NOT priced". `verify.mjs` covers the new element, the
+  tick, the typed figure, the older element, the trucks, the shown quantity and the wiring;
   `test-margin-pie-soil.mjs` proves the tick off / on / off, the typed figure,
   an older element left as it was and nothing written on open. The live handover
   (`handover.js`) runs its excavate band on the DUG m³ when the Excavation
@@ -1040,6 +1050,82 @@ release, a later typed figure, a finished project, the first-work ack);
 `test-rate-docs.mjs` proves the panel, the mailbox, the read, the review, the
 apply, the records and alarm, and in Quotes the Dashboard figures, the
 banner line, the kept figures and the project made today (29 checks).
+
+## The Holcim surcharge is followed from the mailbox — and the library reaches every browser
+
+Boma, 10 Dec 2026: "automatically get transport and production surcharge from the email and update accordingly and
+inform". Holcim reviews its Production and Transport Surcharge every fortnight and emails the result; the office
+forwards it to projects@. Six real notices (Jun–Dec 2026) were read before a line was written. Rules:
+
+1. **`src/lib/surchargeNotice.js` is pure and verify-covered; `api/surcharge.js` runs it.** A notice is Holcim's own
+   email, or a forward of it (the quoted "From:" line carries `@holcim.com`), whose subject names the Production and
+   Transport(ation) Surcharge — `isSurchargeNotice`. Another supplier's fuel surcharge (Heidelberg's "Fuel Surcharge
+   Adjustment") and a colleague's own email about the surcharge are never read as it. **`readSurchargeNotice` COPIES
+   the figure**: "$8.14/m³" as written in a paragraph about the surcharge (forward quote marks stripped), the notice's
+   date (the forwarded "Date:" line, else the letter's date line) and the next-review date ("Next Update: … prior to
+   24/12/2026", day / month / year). `rate` is set only when the text states exactly ONE figure; a figure the notice
+   itself calls wrong ("is $4.18/m3 and NOT $14.18/m3", the June revision) is not a figure. A rate in a picture or a
+   table (the June format) and two figures are `problems`. Nothing is computed, rounded or guessed.
+2. **The NEWEST notice governs** (`decideSurcharge(notices, {current, record})`): `apply` — one clear figure that
+   differs from the library's; `confirm` — the library already holds it (only the validity date follows); `hold` — the
+   newest notice cannot be read with certainty, or moves the figure by more than `SURCHARGE_BIG_MOVE` = 25% (the
+   supplier-document rule's own threshold; the June typo was 239% out): nothing changes and it waits for a person;
+   `none` — nothing newer than the notice already acted on (an older notice never overwrites a newer one, an
+   unreadable newest notice is never papered over with an older figure, and the same notice forwarded twice is one
+   notice — `noticeKey`).
+3. **Applying is the supplier-document write** (`applySurchargeToLibrary` — the same three things
+   `portal/rates-docs.js` `applyRateDoc` writes): `global.concreteSurchargePerM3`, the `validity` block's "Production &
+   transport surcharge" date (= the next-review date) and a `rateDocs[]` record (`auto: true`, supplier Holcim
+   Australia, the notice's subject, date, quoted sentences and message id; capped 60). **`keepOlder` is false**: when
+   the surcharge was applied by hand from a notice (27 Nov 2026) the estimator left "older work keeps its figures"
+   off — so Quotes reads it as an ordinary library change: logged, and every open project with elements is ASKED rate
+   by rate; finished projects keep their status pin as always.
+4. **The library row is never written blind**: `updateLibrary` reads it with its stamp, writes with a CONDITIONAL
+   update on that stamp and re-reads and redoes on a miss (verify saves someone's edit between the read and the write
+   and requires it to survive). A library that cannot be read is never treated as empty — 502, nothing changed, the
+   notice left unread for the next check. Two checks never run at once (the record's `checking` lock, taken
+   conditionally, `SURCHARGE_LOCK_MS` = 3 min). The mailbox is only read (`listMessages` / `readMessage`, query
+   `SURCHARGE_QUERY` + `newer_than:35d`); every notice read is remembered in the record row `gradcon-surcharge-watch`
+   (`handled`, `applied`, `held`, `lastNotice`, `lastCheckAt`, `lastResult`) and never read twice.
+5. **When it runs**: four once-a-day cron entries on `/api/surcharge` (`7 21`, `7 0`, `7 3`, `7 6` UTC = 8 am, 11 am,
+   2 pm, 5 pm Melbourne in daylight time; once-a-day expressions only, 60 entries in all, eleven functions — a Hobby
+   plan takes twelve), and a signed-in tab posts `{action:"check", auto:true}` at sign-in and every 30 minutes
+   (`surchargeAutoCheck`; the server stands an automatic check down inside `SURCHARGE_AUTO_MIN_MS` = 30 min). "Check
+   now" is in Settings → Google mail & Drive → Concrete surcharge (`settings-surcharge`, `surcharge-check-now`).
+6. **Inform.** The portal dashboard's band (`#welcome-surcharge`, `paintSurchargeBand`, under "New from the inbox"):
+   every change since THIS account last pressed Dismiss ("$9.82 → $8.14 per m³ · Holcim's notice of 8 Dec 2026 ·
+   updated … on its own · next review by 24 Dec 2026", `surcharge-applied`) and every notice still WAITING
+   (`surcharge-held`: its reason, what the library holds, "Open the email", and one **Use $X** button per figure the
+   notice states — `surcharge-use` → `POST {action:"apply", messageId, rate}`; the server takes only a figure that
+   notice states, writes the library the same way and records who picked it). A waiting notice shows until it is
+   settled, whatever was dismissed. The Rates Library's own "Supplier rate documents" section lists the record; Quotes
+   asks each open project; the supplier-rate alarm follows the validity date. **A text** — the same line, plain GSM,
+   to the copy numbers and to Grady — is sent for a change or a notice that needs a look ONLY when `SURCHARGE_SMS` is
+   on in the Vercel project (default off; Settings states the switch and the masked numbers, `surcharge-sms-line`).
+   No email is sent: the mailbox connection sends only a draft a person approved.
+7. **The Rates Library reaches EVERY browser from the cloud** (`pullRatesLibrary` in `portal-shell.html`). Found while
+   building this: Quotes, the Cost Planner and Estimates read the library from the browser's own copy, and only the
+   Rates Library PAGE ever refreshed that copy — so a library change reached Quotes only in a browser that had the
+   library page open. On the day the live library said $9.82 for the surcharge and carried sixteen finish rates at
+   their 21 Nov top-of-range figures while the live Quotes rates still said $11.73 and the old ones. The shell now asks
+   the cloud for the library row's STAMP (`select=updated_at`, a few bytes) at sign-in, on focus / visibility and every
+   5 minutes, and reads the row only when `libraryPullNeeded(cloudStamp, local)` — pure, verify runs it out of the
+   page — says so: no copy here; or a cloud stamp newer (compared as instants, never as text) than both the page's own
+   `__syncedAt` and the shell's `gradcon-rates-library__pulledAt`; never while this browser's copy carries an
+   `updatedAt` newer than the cloud (an edit the cloud has not taken). It writes the copy and its own stamp key only —
+   **never the library page's `__syncedAt`** (the page still does its own pull) — and the `storage` event makes the
+   open Quotes app follow at once (`pendingRateUpdates`), log the move and prompt the projects. A stamp or a row that
+   cannot be read pulls nothing; a row with no `global` block is never taken. Off on localhost (a local copy of the
+   app is never fed live rates on its own; `window.gradconLibraryPull.run()` is the test seam). **A new figure that
+   every app must see goes in the library row; never rely on someone opening the library page to spread it.**
+`verify.mjs` covers the reader on the real notices' wording (clear figure, direct email, picture, revision, two
+figures, the other supplier, a colleague's email), the decision (apply / confirm / hold / none, newest wins, the
+duplicate forward, the lock and the throttle), the library write against the page's own module and the Quotes sync,
+the whole function on a mock mailbox and store (the conditional write with an edit in between, a second check doing
+nothing, a held notice and its settlement, the refusals, a library that cannot be read) and the wiring;
+`test-surcharge.mjs` proves the band, the pull (stamp first, the page's stamp untouched, a local edit kept), Quotes
+moving $9.82 → $8.14 with no reload and the logged change, Use $7.90, Dismiss across a reload, the sign-in check and
+Settings (22 checks).
 
 ## Variable margins and the Margin Register (read before touching a sell price)
 

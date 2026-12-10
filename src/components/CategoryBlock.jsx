@@ -195,6 +195,8 @@ export default function CategoryBlock({ cat, item, rates, onQtyChange, onStockBa
                 const rowTotal = autoRow ? autoRow.total : computeRowTotal(cat, rate, qty, ctx);
                 // kg/m³ × the element's poured m³ — the tonnage this rate buys
                 const rateTonnes = hasVolumeRate ? (qty * ctx.concreteM3) / 1000 : null;
+                // the spoil of the dig is SHOWN on its row whenever there is a dig, priced only when its tick is on (10 Dec 2026)
+                const soilShown = !autoRow && !(qty > 0) && soilOffer && soilOffer.key === qKey ? soilOffer : null;
                 const filled = qty > 0 || !!autoRow;
                 const blindingOut = isBlindingProduct(cat, p) && !blindingIncluded(item);
                 return (
@@ -221,11 +223,11 @@ export default function CategoryBlock({ cat, item, rates, onQtyChange, onStockBa
                       )}
                       {soilOffer && soilOffer.key === qKey && (
                         <label className={`mt-0.5 flex items-center gap-1.5 text-[11px] leading-snug ${soilAutoOn(item) ? "text-amber-800" : "text-neutral-500"}`} data-testid="soil-auto" data-on={soilAutoOn(item) ? "true" : "false"}
-                          title={`Optional. Ticked, this row prices the spoil of the dig: ${soilOffer.excavationM3} m³ excavated + ${soilOffer.bulkingPct}% bulking = ${soilOffer.qty} m³ at ${money2(soilOffer.unitCost)}/m³ = ${money2(soilOffer.total)}. Unticked, nothing is added — or type the m³ carted in the Qty box.`}>
+                          title={`The spoil of the dig: ${soilOffer.excavationM3} m³ excavated + ${soilOffer.bulkingPct}% bulking = ${soilOffer.qty} m³ at ${money2(soilOffer.unitCost)}/m³ = ${money2(soilOffer.total)}. The quantity always shows; it is in the price (and trucks are booked) only while this is ticked — or type the m³ carted in the Qty box.`}>
                           <input type="checkbox" checked={soilAutoOn(item)} disabled={!onSoilAuto} onChange={(e) => onSoilAuto && onSoilAuto(e.target.checked)} data-testid="soil-auto-tick" />
                           <span>{soilAutoOn(item)
-                            ? <>Spoil of the dig added — {soilOffer.excavationM3} m³ + {soilOffer.bulkingPct}% = <b>{soilOffer.qty} m³</b> ({money2(soilOffer.total)}). Untick to leave it out.</>
-                            : <>Not added. Tick to add the spoil of the dig — {soilOffer.excavationM3} m³ + {soilOffer.bulkingPct}% = {soilOffer.qty} m³ ({money2(soilOffer.total)}).</>}</span>
+                            ? <><b>Add to the price</b> — spoil of the dig {soilOffer.excavationM3} m³ + {soilOffer.bulkingPct}% = <b>{soilOffer.qty} m³</b>, priced {money2(soilOffer.total)}. Untick to show it without pricing it.</>
+                            : <><b>Add to the price</b> — spoil of the dig {soilOffer.excavationM3} m³ + {soilOffer.bulkingPct}% = <b>{soilOffer.qty} m³</b> is shown, not priced ({money2(soilOffer.total)} if ticked).</>}</span>
                         </label>
                       )}
                       {isAutoSur && <span className="ml-1.5 text-[10px] font-semibold uppercase tracking-wide text-amber-700">auto — per m³ of concrete</span>}
@@ -258,8 +260,9 @@ export default function CategoryBlock({ cat, item, rates, onQtyChange, onStockBa
                     <td className="px-2 py-1">
                       <NumInput
                         value={item.qtys[qKey]}
-                        placeholder={autoRow ? String(autoRow.qty) : undefined}
-                        className={autoRow ? "placeholder:text-amber-800 placeholder:opacity-100 placeholder:font-semibold border-amber-400" : ""}
+                        placeholder={autoRow ? String(autoRow.qty) : soilShown ? String(soilShown.qty) : undefined}
+                        className={autoRow ? "placeholder:text-amber-800 placeholder:opacity-100 placeholder:font-semibold border-amber-400" : soilShown ? "placeholder:text-neutral-500 placeholder:opacity-100 placeholder:italic" : ""}
+                        data-soil-shown={soilShown ? "true" : undefined}
                         data-entry={entryTone ? entryTone(qKey) || undefined : undefined}
                         title={entryTone && entryTone(qKey) ? (entryTone(qKey) === "me" ? "Your entry" : `Entered by ${(item.entries && item.entries[qKey] && item.entries[qKey].by) || "someone else"}`) : undefined}
                         onChange={(v) => onQtyChange(qKey, v)}
@@ -362,7 +365,9 @@ export default function CategoryBlock({ cat, item, rates, onQtyChange, onStockBa
                         />
                       ) : (
                         <>
-                          {money2(rowTotal)}
+                          {soilShown
+                            ? <span data-testid="soil-not-priced" title={`${soilShown.qty} m³ of spoil at ${money2(soilShown.unitCost)}/m³ would be ${money2(soilShown.total)} — not in the price. Tick "Add to the price" to charge it.`}><span className="line-through text-neutral-400 font-normal">{money2(soilShown.total)}</span><div className="text-[10px] font-normal text-neutral-500 leading-tight">not priced</div></span>
+                            : money2(rowTotal)}
                           {/* the sum behind a whole-bar / whole-sheet row, so the figure can be checked at a glance */}
                           {!autoRow && qty > 0 && (bars != null || sheets != null) && (
                             <div className="text-[10px] font-normal text-neutral-400 leading-tight" data-testid="row-sum">{bars != null ? bars : sheets} {bars != null ? (bars === 1 ? stockWord : stockWord + "s") : (sheets === 1 ? "sheet" : "sheets")} × {money2(rate.unitCost)}</div>

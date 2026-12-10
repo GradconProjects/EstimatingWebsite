@@ -1048,7 +1048,15 @@ export function labourQuantities(item, rates) {
   // quote entered before the Excavation line existed only has Soil removal,
   // so the Excavate row falls back to that volume rather than going blank;
   // a Soil removal row left blank follows the Excavation line, bulked.
-  if (soilRemovalM3 <= 0) { const auto = autoSoilRemoval(item, rates); if (auto) soilRemovalM3 = auto.qty; }
+  // The spoil of the dig is always KNOWN (Boma, 10 Dec 2026: "include the spoil when excavation is entered as before but it
+  // shouldnt add up to the pricing") — `spoilShownM3` is the quantity the row and the crew sheet SHOW; `soilRemovalM3` is what
+  // is priced and carted (nothing until the Soil removal row's tick is on, or a figure is typed), and it alone drives the crew
+  // days and the trucks.
+  let spoilShownM3 = soilRemovalM3;
+  if (soilRemovalM3 <= 0) {
+    const auto = autoSoilRemoval(item, rates); if (auto) soilRemovalM3 = auto.qty;
+    const offer = auto || soilRemovalOffer(item, rates); spoilShownM3 = offer ? offer.qty : 0;
+  }
   if (excavationM3 <= 0) excavationM3 = soilRemovalM3;
   // finishing by the element's method (slab area + exposed edge faces, a footing's top, a wall's formed faces)
   finishM2 = finishBuildUp(item).m2;
@@ -1058,7 +1066,7 @@ export function labourQuantities(item, rates) {
   const hasBlindingRow = (item.tasks || []).some((t) => BLINDING_TASK_MATCH.test(t.name || ""));
   const pourM3 = round2(Math.max(0, concreteM3 - (hasBlindingRow ? blindingM3 : 0)));
   const fb = finishBuildUp(item);
-  return { concreteM3, pourM3, blindingM3, formworkM2, formworkLm, formworkMeasure: round2(formworkM2 + formworkLm), finishM2, finishMethod: `${fb.method}: ${fb.parts.map((p) => `${p.label} ${p.m2} m²`).join(" + ")}`, excavationM3, soilRemovalM3, reinfTonnes: computeElementReinforcementTonnes(item, rates) };
+  return { concreteM3, pourM3, blindingM3, formworkM2, formworkLm, formworkMeasure: round2(formworkM2 + formworkLm), finishM2, finishMethod: `${fb.method}: ${fb.parts.map((p) => `${p.label} ${p.m2} m²`).join(" + ")}`, excavationM3, soilRemovalM3, spoilShownM3, reinfTonnes: computeElementReinforcementTonnes(item, rates) };
 }
 
 /**
@@ -1176,7 +1184,8 @@ export function taskRowMeta(taskName, lq) {
   if (STEEL_FIXING_TASK_MATCH.test(taskName)) return { unit: "t", autoQty: lq ? round2(lq.reinfTonnes) : undefined, source: "the reinforcement tonnage" };
   if (FINISH_TASK_MATCH.test(taskName)) return { unit: "m²", autoQty: lq ? lq.finishM2 : undefined, source: lq && lq.finishMethod ? lq.finishMethod : "the element's finished surfaces (finishBuildUp)" };
   if (EXCAVATE_TASK_MATCH.test(taskName)) return { unit: "m³", autoQty: lq ? lq.excavationM3 : undefined, source: "the Excavation line" };
-  if (SPOIL_TASK_MATCH.test(taskName)) return { unit: "m³", autoQty: lq ? lq.soilRemovalM3 : undefined, source: "the Soil removal line" };
+  // `shownQty`: the spoil of the dig while it is NOT priced — a figure to read, never one the crew days are worked from
+  if (SPOIL_TASK_MATCH.test(taskName)) return { unit: "m³", autoQty: lq ? lq.soilRemovalM3 : undefined, shownQty: lq && !(lq.soilRemovalM3 > 0) && lq.spoilShownM3 > 0 ? lq.spoilShownM3 : undefined, source: "the Soil removal line" };
   if (STRIP_TASK_MATCH.test(taskName)) return { unit: "m²", autoQty: lq ? lq.formworkM2 : undefined, source: "the formed m²" };
   if (FORMWORK_TASK_MATCH.test(taskName)) return { unit: "m²", autoQty: lq ? lq.formworkM2 : undefined, source: "the formed m²" };
   return { unit: "", autoQty: undefined };

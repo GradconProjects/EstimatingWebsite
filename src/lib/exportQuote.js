@@ -19,7 +19,7 @@
  *   can't accept the HTML clipboard format still gets usable text).
  */
 import { FULL_CATALOG, RESOURCE_COLS, CATEGORY_ORDER, SECTION_ORDER } from "../data/catalog.js";
-import { computeElementCost, computeGrandTotal, computeMarginLadder, computeMarginRegister, projectMargin, marginBreakdown, directCostBreakdown, rateKey, rowRate, computeRowTotal, rowContext, getDefaultMargin, getMarginSteps, additionalRowsFor, additionalRowTotal, autoSoilRemoval, autoBlindingConcrete, autoMinimumCartage, autoConcreteSurcharge, autoEnvironmentLevy, autoSpecialistFees, categoryAppliesTo, elementScope, categoryChargedUnder, scopeLabel, isBlindingProduct, blindingIncluded, catalogRate, rowUnit, stockNote } from "./costing.js";
+import { computeElementCost, computeGrandTotal, computeMarginLadder, computeMarginRegister, projectMargin, marginBreakdown, directCostBreakdown, rateKey, rowRate, computeRowTotal, rowContext, getDefaultMargin, getMarginSteps, additionalRowsFor, additionalRowTotal, autoSoilRemoval, soilRemovalOffer, autoBlindingConcrete, autoMinimumCartage, autoConcreteSurcharge, autoEnvironmentLevy, autoSpecialistFees, categoryAppliesTo, elementScope, categoryChargedUnder, scopeLabel, isBlindingProduct, blindingIncluded, catalogRate, rowUnit, stockNote } from "./costing.js";
 import { packageLabelFor, hasPackages, computePackageTotals } from "./packages.js";
 import { GRADCON_LOGO_DATA_URI } from "./logo.js";
 
@@ -36,6 +36,7 @@ function autoConcreteFeeLines(item, rates) {
   const levy = autoEnvironmentLevy(item, rates); if (levy) out.push({ label: "Environment levy (CONCRETE — auto, per m³)", qty: levy.qty, unit: "m3", total: levy.total });
   const bl = autoBlindingConcrete(item, rates); if (bl && blindingIncluded(item)) out.push({ label: `Blinding concrete (BLINDING band — build-up: ${bl.parts.map((p) => `${p.label} ${p.m3} m³`).join(", ")})`, qty: bl.qty, unit: "m3", total: bl.total });
   const soil = autoSoilRemoval(item, rates); if (soil) out.push({ label: `Soil removal (OTHER ALLOWANCES — auto, ${soil.excavationM3} m³ dug + ${soil.bulkingPct}% bulking)`, qty: soil.qty, unit: "m3", total: soil.total });
+  else { const shown = soilRemovalOffer(item, rates); if (shown) out.push({ label: `Soil removal — spoil of the dig, NOT priced (${shown.excavationM3} m³ dug + ${shown.bulkingPct}% bulking)`, qty: shown.qty, unit: "m3", total: 0 }); }
   autoSpecialistFees(item, rates).forEach((fee) => {
     const washout = /pigment washout/i.test(fee.key);
     out.push({ label: washout ? `VicMix pigment washout charge (SPECIALIST FINISHING CONCRETE — auto, ${fee.qty} truck${fee.qty === 1 ? "" : "s"}, + GST)` : `VicMix short-load charge (SPECIALIST FINISHING CONCRETE — auto, under the ${fee.minimumM3} m³ minimum)`, qty: fee.qty, unit: washout ? "truck" : "load", total: fee.total });

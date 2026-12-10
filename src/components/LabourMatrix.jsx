@@ -150,9 +150,10 @@ export default function LabourMatrix({
                       step="0.01"
                       value={task.qty}
                       data-entry={entryTone ? entryTone(`task:${task.id}:qty`) || undefined : undefined}
-                      placeholder={meta.autoQty ? String(meta.autoQty) : "—"}
-                      className={meta.autoQty ? "placeholder:text-amber-800 placeholder:opacity-100 placeholder:font-semibold border-amber-400" : ""}
-                      title={meta.autoQty ? `${meta.autoQty} ${meta.unit} from ${meta.source} — type over it to override` : undefined}
+                      placeholder={meta.autoQty ? String(meta.autoQty) : meta.shownQty ? String(meta.shownQty) : "—"}
+                      className={meta.autoQty ? "placeholder:text-amber-800 placeholder:opacity-100 placeholder:font-semibold border-amber-400" : meta.shownQty ? "placeholder:text-neutral-500 placeholder:opacity-100 placeholder:italic" : ""}
+                      data-shown-qty={!meta.autoQty && meta.shownQty ? "true" : undefined}
+                      title={meta.autoQty ? `${meta.autoQty} ${meta.unit} from ${meta.source} — type over it to override` : meta.shownQty ? `${meta.shownQty} ${meta.unit} of spoil from the dig — shown only. It is not priced and no trucks are booked until "Add to the price" is ticked on the Soil removal row (OTHER ALLOWANCES).` : undefined}
                       onChange={(v) => onTaskMetaChange(task.id, "qty", v)}
                     />
                   ) : <span className="block text-center text-neutral-300">—</span>}

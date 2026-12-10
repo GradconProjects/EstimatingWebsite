@@ -4,7 +4,7 @@ import {
 import { markupSrc } from "../lib/markupStore.js";
 import MarginPie from "./MarginPie.jsx";
 import {
-  computeElementCost, computeGrandTotal, computeMarginLadder, computeMarginRegister, directCostBreakdown, projectMargin, markupFromMargin, rateKey, rowRate, computeRowTotal, rowContext, money, money2, getDefaultMargin, getMarginSteps, autoSoilRemoval, autoBlindingConcrete, autoMinimumCartage, autoConcreteSurcharge, autoEnvironmentLevy, additionalRowsFor, additionalRowTotal, autoSpecialistFees, categoryAppliesTo, computeExcludedTotals, categoryChargedUnder, scopeLabel, isProvisional, computeProvisionalTotals, isBlindingProduct, blindingIncluded, catalogRate, rowUnit, stockNote } from "../lib/costing.js";
+  computeElementCost, computeGrandTotal, computeMarginLadder, computeMarginRegister, directCostBreakdown, projectMargin, markupFromMargin, rateKey, rowRate, computeRowTotal, rowContext, money, money2, getDefaultMargin, getMarginSteps, autoSoilRemoval, soilRemovalOffer, autoBlindingConcrete, autoMinimumCartage, autoConcreteSurcharge, autoEnvironmentLevy, additionalRowsFor, additionalRowTotal, autoSpecialistFees, categoryAppliesTo, computeExcludedTotals, categoryChargedUnder, scopeLabel, isProvisional, computeProvisionalTotals, isBlindingProduct, blindingIncluded, catalogRate, rowUnit, stockNote } from "../lib/costing.js";
 import { itemsByPackage, hasPackages, computePackageTotals, packageName, packageColour, inkFor } from "../lib/packages.js";
 import { GRADCON_LOGO_DATA_URI } from "../lib/logo.js";
 
@@ -320,6 +320,10 @@ function ElementReportBlock({ item, rates, projectScope }) {
   const soil = autoSoilRemoval(item, rates);
   if (soil) {
     materialLines.push({ key: `${soil.key}::auto`, label: `Soil removal (OTHER ALLOWANCES — auto, ${soil.excavationM3} m³ dug + ${soil.bulkingPct}% bulking)`, qty: soil.qty, unit: "m3", total: soil.total });
+  } else {
+    // the spoil of the dig is listed even when it is not priced (10 Dec 2026) — the quantity is known, the money is not in the quote
+    const shown = soilRemovalOffer(item, rates);
+    if (shown) materialLines.push({ key: `${shown.key}::shown`, label: `Soil removal — spoil of the dig, NOT priced (${shown.excavationM3} m³ dug + ${shown.bulkingPct}% bulking)`, qty: shown.qty, unit: "m3", total: 0 });
   }
   // VicMix charges on the specialist band, auto-applied like the Holcim fees above
   autoSpecialistFees(item, rates).forEach((fee) => {

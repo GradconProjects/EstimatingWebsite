@@ -223,6 +223,22 @@
     {
       "path": "/api/tender-inbox",
       "schedule": "45 9 * * *"
+    },
+    {
+      "path": "/api/surcharge",
+      "schedule": "7 21 * * *"
+    },
+    {
+      "path": "/api/surcharge",
+      "schedule": "7 0 * * *"
+    },
+    {
+      "path": "/api/surcharge",
+      "schedule": "7 3 * * *"
+    },
+    {
+      "path": "/api/surcharge",
+      "schedule": "7 6 * * *"
     }
   ],
   "functions": {
@@ -246,6 +262,9 @@
     },
     "api/notify.js": {
       "maxDuration": 30
+    },
+    "api/surcharge.js": {
+      "maxDuration": 60
     }
   },
   "headers": [
