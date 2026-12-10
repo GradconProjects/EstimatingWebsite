@@ -1466,7 +1466,9 @@ function localCopySynced(key){
     const raw=localStorage.getItem(key); if(!raw) return false;
     const m=/"savedAt":"([^"]+)"\s*}\s*$/.exec(raw.slice(-80));
     const savedAt=m? Date.parse(m[1]) : NaN, at=Date.parse(stamp);
-    return isFinite(at) && !(isFinite(savedAt) && savedAt > at + 1000);
+    // A copy whose own save time cannot be read is NOT known to be in the cloud (10 Dec 2026: it used to count
+    // as synced, and a synced copy is one the room-freeing plan may drop). Unknown is never "safe to remove".
+    return isFinite(at) && isFinite(savedAt) && savedAt <= at + 1000;
   }catch(e){ return false; }
 }
 function trimStoredHistory(k, maxEntries){

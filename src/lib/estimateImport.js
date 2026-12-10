@@ -15,6 +15,7 @@
  */
 import { ELEMENT_TYPES, FULL_CATALOG } from "../data/catalog.js";
 import { newElementItem, rateKey } from "./costing.js";
+import { autoSortItems } from "./elementOrder.js";
 
 /** The SAW CUTS & DOWELS row an Estimates "Drill & epoxy" holes line lands on (exact catalog name; verify.mjs checks it exists). */
 export const CHEMSET_HOLE_PRODUCT = "ChemSet hole only — drill, clean & inject REO 502 for a bar priced elsewhere, up to N20 × 200 embed (allowance)";
@@ -306,7 +307,7 @@ export function geometryForLabel(label, estimateGeometry) {
   return { countNo: sum("countNo"), runM: sum("runM"), areaM2: sum("areaM2"), matched: hits.map((h) => h.name) };
 }
 
-export function buildImportFromEstimate(estimateExport) {
+export function buildImportFromEstimate(estimateExport, opts = {}) {
   const project = estimateExport?.project || {};
   // Only actually-used rows — a line with no quantity yet (an element added to the
   // Workspace but not filled in) shouldn't create a flag or a phantom quantity.
@@ -370,6 +371,9 @@ export function buildImportFromEstimate(estimateExport) {
     // fromEstimate items wholesale but leaves the estimator's manually added
     // cards on the same project untouched (see the merge in App.jsx).
     item.fromEstimate = true;
+    // The card's SOURCE: which takeoff elements it was built from. A re-publish matches the card by this
+    // (lib/estimateReconcile.js), never by its name or its place, and each element's own contribution is kept.
+    item.source = { kind: "estimate", typeId, elements: [{ id: String(elementId), name: elementLabel }] };
 
     // `handled` tracks exactly which lines ended up EITHER mapped into
     // item.qtys OR explicitly flagged, so the final sweep below can catch
@@ -713,6 +717,8 @@ export function buildImportFromEstimate(estimateExport) {
       flag(l, `${elementLabel}: ${(Number(l.finalQty) || 0).toFixed(2)} ${l.unit} of ${l.materialGroup} (${l.material || l.spec}) — Quotes has no catalog line for this, cost it via labour/other allowances manually.`);
     });
 
+    item.source.elements[0].qtys = { ...item.qtys };
+    ["measureNo", "measureLm", "measureM2"].forEach((k) => { if (Number(item[k]) > 0) item.source.elements[0][k] = Number(item[k]); });
     items.push(item);
   });
 
@@ -742,11 +748,25 @@ export function buildImportFromEstimate(estimateExport) {
         prior.item[k] = Math.round(((Number(prior.item[k]) || 0) + Number(item[k])) * 100) / 100;
       }
     });
+    prior.item.source.elements.push(...item.source.elements);
     prior.labels.push(item.label);
     const typeName = QUOTES_TYPE_BY_ID[item.typeId]?.name || prior.labels[0];
     prior.item.label = `${typeName} (×${prior.labels.length} combined)`;
     prior.item.description = `Combined from Estimates elements: ${prior.labels.join(", ")}.`;
   });
+
+  // What Estimates wrote on each card, kept beside the card's live figures: a later publish moves only what is
+  // still Estimates' own, and a figure retyped in Quotes (qty ≠ estQty) is seen and kept (estimateReconcile.js).
+  mergedItems.forEach((it) => {
+    it.estQtys = { ...it.qtys };
+    it.estMeasure = {};
+    ["measureNo", "measureLm", "measureM2"].forEach((k) => { if (Number(it[k]) > 0) it.estMeasure[k] = it[k]; });
+    it.estLabel = it.label;
+    it.estDescription = it.description || "";
+  });
+  // A NEW import lands in the catalogue's construction order (elementOrder.js) — until 10 Dec 2026 it kept the
+  // order the takeoff happened to list its elements in. An existing quote's order is never touched by this.
+  const orderedItems = autoSortItems(mergedItems, { quote: null, elementTypes: opts.elementTypes || ELEMENT_TYPES });
 
   const quote = {
     projectName: project.name ? `${project.name} (from Estimates)` : "Imported from Estimates",
@@ -754,7 +774,7 @@ export function buildImportFromEstimate(estimateExport) {
     gfa: undefined,
     overheadPct: 0.08,
     contingencyPct: 0.05,
-    items: mergedItems,
+    items: orderedItems,
     importMeta: {
       jobNumber: project.jobNumber || "",
       client: project.client || "",

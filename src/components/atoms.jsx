@@ -6,12 +6,16 @@ const STATUS_MAP = {
   loading: { icon: Loader2, text: "Loading…", cls: "text-neutral-400", spin: true },
   saving: { icon: Loader2, text: "Saving…", cls: "text-amber-600", spin: true },
   saved: { icon: Check, text: "Saved", cls: "text-emerald-600", spin: false },
+  // a remembered copy is on screen while the cloud's is being read: not yet known to be the saved one
+  syncing: { icon: Loader2, text: "Checking the cloud…", cls: "text-neutral-500", spin: true },
+  // a status this badge does not know is never called "Saved"
+  unknown: { icon: Loader2, text: "Checking…", cls: "text-neutral-400", spin: false },
   error: { icon: AlertTriangle, text: "Not saved to the cloud — retrying…", cls: "text-red-600", spin: false },
   unavailable: { icon: AlertTriangle, text: "No local storage — changes won't survive a refresh", cls: "text-amber-600", spin: false },
 };
 
 export function SaveBadge({ status }) {
-  const m = STATUS_MAP[status] || STATUS_MAP.saved;
+  const m = STATUS_MAP[status] || STATUS_MAP.unknown;
   const Icon = m.icon;
   return (
     <span className={`inline-flex items-center gap-1 text-xs font-medium ${m.cls}`}>

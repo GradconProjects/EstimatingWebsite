@@ -7264,7 +7264,7 @@ check("Estimates saves with a full browser (Boma, 8 Dec 2026: \"Save failed — 
   const touched = new Set([1, 2, 3, 4, 5].flatMap((st) => { const pl = roomPlan(st, keys, open, [other]); return [...pl.drop, ...pl.trim.map((t) => t[0])]; }));
   for (const k of [open, unsynced, "gradcon-estimate-projects-index", "gradcon-rates", "gradcon-scope::other", "gradcon-basis::other", "gradcon-pre-migration-backup::2026-09-01", "gradcon-cache:gradcon-projects", "gradcon-quote-a"]) assert.ok(!touched.has(k), `${k} is never cleared`);
   // a copy counts as held by the cloud only with a stamp, the cloud on, and no save after the stamp
-  const synced = grab("localCopySynced"); assert.match(synced, /if\(!stamp \|\| !SUPABASE_URL\) return false;/); assert.match(synced, /savedAt > at \+ 1000/);
+  const synced = grab("localCopySynced"); assert.match(synced, /if\(!stamp \|\| !SUPABASE_URL\) return false;/); assert.match(synced, /return isFinite\(at\) && isFinite\(savedAt\) && savedAt <= at \+ 1000;/, "a copy whose save time cannot be read is never counted as in the cloud");
   // the wiring: the takeoff and the list go through storeWithRoom; a refused write no longer says "failed" while the cloud has it
   const save = grab("saveEstimateState");
   assert.match(save, /if\(storeWithRoom\(keyAtSave, JSON\.stringify\(\{ \.\.\.snapshot, savedAt: new Date\(\)\.toISOString\(\) \}\), keyAtSave\)\)/); assert.match(save, /showSaveStatus\(SUPABASE_URL \? "cloud" : "err"\)/); assert.match(save, /if\(localFull && SUPABASE_URL\) reportCloudOnlySave\(keyAtSave, snapshot, pushed, 0\)/);
@@ -7711,6 +7711,163 @@ check("Estimates saves with a full browser (Boma, 8 Dec 2026: \"Save failed — 
     const envEx = fs.readFileSync(new URL("../.env.example", import.meta.url), "utf8");
     for (const v of ["SUPABASE_SECRET_KEY", "PORTAL_AUTH", "CRON_SECRET"]) assertTrue(envEx.includes(v), `.env.example documents ${v}`);
     assertTrue(!/VITE_SUPABASE_SECRET|VITE_PORTAL_AUTH/.test(envEx), "never a VITE_ spelling of a server secret");
+  });
+}
+
+/* ---------- Estimates 2.0, phase 1: the catalogue order of an import, and a re-publish that RECONCILES ---------- */
+{
+  const EO = await import("../src/lib/elementOrder.js");
+  const ER = await import("../src/lib/estimateReconcile.js");
+  const L = (el, id, cat, grp, mat, unit, q) => ({ elementId: id, element: el, category: cat, materialGroup: grp, material: mat, unit, finalQty: q, qty: q, spec: "" });
+  const takeoff = (lines) => ({ project: { name: "Test House", estimateSessionId: "sess-1" }, lines, elementGeometry: {} });
+  const T1 = () => takeoff([
+    L("Slab 1", "e3", "Slab on Ground", "Concrete", "N32 concrete", "m³", 10),
+    L("PF10", "e2", "Pad Footing", "Concrete", "N32 concrete", "m³", 2),
+    L("PF2", "e1", "Pad Footing", "Concrete", "N32 concrete", "m³", 1),
+    L("SF1", "e4", "Strip Footing", "Concrete", "N25 concrete", "m³", 4),
+  ]);
+  const K32 = rateKey("CONCRETE", "32 mpa", "m3"), K25 = rateKey("CONCRETE", "25 mpa", "m3");
+  const card = (q, typeId) => q.items.find((i) => i.typeId === typeId);
+  const rates = defaultRates();
+  const near = (x, y) => Math.abs(x - y) < 1e-6;
+
+  check("Order: PF2 before PF10; a new import lands in the catalogue's construction order whatever order the takeoff listed; sorting moves cards and changes nothing else", () => {
+    assertTrue(EO.naturalCompare("PF2", "PF10") < 0 && EO.naturalCompare("PF 10", "pf2") > 0 && EO.naturalCompare("Slab", "slab ") === 0 && EO.naturalCompare("PF10", "PF10a") < 0 && EO.naturalCompare("B2-10", "B2-9") > 0);
+    const { quote } = buildImportFromEstimate(T1());
+    const order = quote.items.map((i) => i.typeId);
+    const idx = (id) => ELEMENT_TYPES.findIndex((t) => t.id === id);
+    assertTrue(order.length === 3 && [...order].sort((a, b) => idx(a) - idx(b)).join() === order.join(), "catalogue order: " + order.join());
+    assertTrue(order[order.length - 1] === "slab_on_ground" && order.indexOf("strip_footings") < order.indexOf("slab_on_ground"), "the takeoff listed the slab FIRST; the footings now come before it");
+    // each card knows which takeoff elements it was built from, and what Estimates wrote on it
+    const pad = card(quote, "pile_caps_pad");
+    assertTrue(pad.source.kind === "estimate" && pad.source.elements.map((e) => e.id).sort().join() === "e1,e2" && pad.source.elements.find((e) => e.id === "e2").qtys[K32] === 2 && pad.estQtys[K32] === 3 && pad.qtys[K32] === 3 && pad.estLabel === pad.label, JSON.stringify(pad.source));
+    assertTrue(ER.estimateKey(pad) === "est:pile_caps_pad" && ER.estimateKey({ typeId: "x" }) === null);
+    // the plan: same objects, nothing mutated, already-sorted says so
+    const shuffled = [quote.items[2], quote.items[0], quote.items[1]];
+    const before = JSON.stringify(shuffled);
+    const plan = EO.autoSortPlan(shuffled, { quote });
+    assertTrue(plan.changed && plan.moved === 3 && plan.sorted.every((it, i) => it === quote.items[i]) && JSON.stringify(shuffled) === before, "the same element objects, in the catalogue order; the input list untouched");
+    assertTrue(plan.rows[0].from === 2 && plan.rows[0].to === 1 && EO.autoSortPlan(quote.items, { quote }).changed === false);
+    // same type: by natural numbering; packages first, an element with no package last
+    const pf = (label, extra = {}) => ({ ...newElementItem(ELEMENT_TYPES.find((t) => t.id === "pile_caps_pad")), label, ...extra });
+    assertTrue(EO.autoSortItems([pf("PF10"), pf("PF2"), pf("PF1")]).map((i) => i.label).join() === "PF1,PF2,PF10");
+    const pq = { packages: [{ id: "b", name: "Pool" }, { id: "a", name: "House" }] };
+    assertTrue(EO.autoSortItems([pf("X", {}), pf("Y", { packageId: "a" }), pf("Z", { packageId: "b" })], { quote: pq }).map((i) => i.label).join() === "Z,Y,X", "the quote's own package order, unassigned last");
+    // a stage placed on the card sorts before the catalogue
+    const slab = { ...newElementItem(ELEMENT_TYPES.find((t) => t.id === "slab_on_ground")), label: "Slab", stage: "retention" };
+    assertTrue(EO.autoSortItems([pf("PF1", { stage: "ground" }), slab]).map((i) => i.label).join() === "Slab,PF1", "stage before category");
+  });
+
+  check("Re-publish: Estimates moves only what it measured — crew days, amounts, margins, package, stage, drawings and a new name on the card all stay; the card keeps its id", () => {
+    const q1 = buildImportFromEstimate(T1()).quote;
+    const pad = card(q1, "pile_caps_pad"), strip = card(q1, "strip_footings"), slab = card(q1, "slab_on_ground");
+    // work done in Quotes
+    pad.tasks[0].qtys = { concreter: 3 }; pad.rateOverrides = { "SUB CONTRACTORS::Piling::quote": { unitCost: 12000 } }; pad.marginPct = 0.1; pad.packageId = "pk1"; pad.stage = "basement";
+    pad.label = "Pads P1–P2"; pad.markups = [{ id: "m1", name: "S01.pdf" }]; pad.additional = [{ id: "a1", name: "Bolts", qty: 4, rate: 20 }]; pad.done = { by: "grady", at: "x" }; pad.provisional = true;
+    pad.qtys[rateKey("CONCRETE PUMPING", "Pumped volume", "m3")] = 3; // a figure Estimates never wrote
+    strip.qtys[K25] = 5; // corrected by hand in Quotes (Estimates said 4)
+    const manual = { ...newElementItem(ELEMENT_TYPES.find((t) => t.id === "custom_item")), label: "Site allowance", qtys: {} };
+    const prev = { ...q1, status: "Estimating", items: [manual, slab, pad, strip], packages: [{ id: "pk1", name: "Main" }] }; // arranged by hand
+    const prevJson = JSON.stringify(prev);
+    // the takeoff moves: PF2 1 → 1.5, SF1 4 → 6, the slab is gone, a column is new
+    const fresh = buildImportFromEstimate(takeoff([
+      L("PF10", "e2", "Pad Footing", "Concrete", "N32 concrete", "m³", 2), L("PF2", "e1", "Pad Footing", "Concrete", "N32 concrete", "m³", 1.5),
+      L("SF1", "e4", "Strip Footing", "Concrete", "N25 concrete", "m³", 6), L("C1", "e5", "Column", "Concrete", "N40 concrete", "m³", 0.8),
+    ])).quote;
+    const out = ER.reconcileEstimateImport(prev, fresh, { rates });
+    assertTrue(JSON.stringify(prev) === prevJson, "the previous quote is not mutated");
+    const r = out.report, items = out.quote.items;
+    const pad2 = items.find((i) => i.id === pad.id);
+    assertTrue(pad2 && pad2.qtys[K32] === 3.5 && pad2.estQtys[K32] === 3.5, "the pads take Estimates' new volume");
+    assertTrue(pad2.tasks[0].qtys.concreter === 3 && pad2.rateOverrides["SUB CONTRACTORS::Piling::quote"].unitCost === 12000 && pad2.marginPct === 0.1 && pad2.packageId === "pk1" && pad2.stage === "basement" && pad2.markups.length === 1 && pad2.additional.length === 1 && pad2.done.by === "grady" && pad2.provisional === true, "everything typed in Quotes is still on the card");
+    assertTrue(pad2.label === "Pads P1–P2" && pad2.estLabel === fresh.items.find((i) => i.typeId === "pile_caps_pad").label, "a card renamed in Quotes keeps its name");
+    assertTrue(pad2.qtys[rateKey("CONCRETE PUMPING", "Pumped volume", "m3")] === 3, "a quantity Estimates never wrote is not touched");
+    // the hand-corrected figure is kept and said
+    const strip2 = items.find((i) => i.id === strip.id);
+    assertTrue(strip2.qtys[K25] === 5 && r.conflicts.length === 1 && r.conflicts[0].kept === 5 && r.conflicts[0].estimate === 6 && r.conflicts[0].was === 4 && r.conflicts[0].name === "25 mpa", JSON.stringify(r.conflicts));
+    // the slab is gone from the takeoff: NOT deleted
+    const slab2 = items.find((i) => i.id === slab.id);
+    assertTrue(slab2 && slab2.estimateRemoved && slab2.qtys[K32] === 10 && r.removed.length === 1 && r.removed[0].removed === false, "a card whose element left the takeoff stays until someone removes it");
+    // the column is new, slotted by the catalogue; the hand-made order of the rest is kept; the manual card untouched
+    assertTrue(r.added.length === 1 && r.added[0].typeId === "rc_columns" && items.length === 5);
+    assertTrue(items.filter((i) => i.typeId !== "rc_columns").map((i) => i.id).join() === [manual, slab, pad, strip].map((i) => i.id).join(), "the existing order is kept");
+    assertTrue(items.find((i) => i.id === manual.id) === manual, "a card added by hand is not looked at");
+    assertTrue(r.updated.length === 1 && r.updated[0].id === pad.id && r.updated[0].changes[0].from === 3 && r.updated[0].changes[0].to === 3.5 && r.updated[0].costAfter > r.updated[0].costBefore);
+    assertTrue(r.totals.before > 0 && near(r.totals.delta, r.totals.after - r.totals.before) && r.totals.delta > 0);
+    assertTrue(out.quote.importFlags.some((f) => /typed in Quotes \(5 m3\) and Estimates now measures 6 m3/.test(f)) && out.quote.importFlags.some((f) => /no longer in the Estimates takeoff/.test(f)));
+    const safe = ER.publishIsSafe(r); assertTrue(safe.auto === false && /typed in Quotes/.test(safe.why), "a conflict waits for a person");
+    // the estimator's choices
+    const chosen = ER.reconcileEstimateImport(prev, fresh, { rates, takeEstimate: new Set([`${strip.id}|${K25}`]), removeIds: new Set([slab.id]) });
+    assertTrue(chosen.quote.items.find((i) => i.id === strip.id).qtys[K25] === 6 && !chosen.quote.items.some((i) => i.id === slab.id) && chosen.report.conflicts.length === 0 && chosen.report.removed[0].removed === true && chosen.quote.items.length === 4);
+    const skipped = ER.reconcileEstimateImport(prev, fresh, { skipIds: new Set([pad.id, "new:est:rc_columns"]) });
+    assertTrue(skipped.quote.items.find((i) => i.id === pad.id) === pad && skipped.report.added.length === 0 && skipped.report.skipped.length === 2, "a change left unticked is left exactly as it was");
+    // publishing the same takeoff again adds nothing and duplicates nothing; the kept figure is settled
+    const again = ER.reconcileEstimateImport(out.quote, buildImportFromEstimate(takeoff([
+      L("PF10", "e2", "Pad Footing", "Concrete", "N32 concrete", "m³", 2), L("PF2", "e1", "Pad Footing", "Concrete", "N32 concrete", "m³", 1.5),
+      L("SF1", "e4", "Strip Footing", "Concrete", "N25 concrete", "m³", 6), L("C1", "e5", "Column", "Concrete", "N40 concrete", "m³", 0.8),
+    ])).quote, { rates });
+    assertTrue(again.report.added.length === 0 && again.report.updated.length === 0 && again.report.conflicts.length === 0 && again.quote.items.length === 5 && again.quote.items.filter((i) => i.typeId === "rc_columns").length === 1 && near(again.report.totals.delta, 0), JSON.stringify({ a: again.report.added.length, u: again.report.updated, c: again.report.conflicts }));
+    assertTrue(ER.quotesSideWork(pad).includes("crew days") && ER.quotesSideWork(pad).includes("drawings") && ER.quotesSideWork(strip).includes("quantities typed in Quotes") && ER.quotesSideWork(slab).length === 0);
+  });
+
+  check("Re-publish: applied on its own only on open work with nothing held back; a submitted quote waits; a quote from before quantities were tracked keeps what it cannot explain", () => {
+    const q1 = buildImportFromEstimate(T1()).quote;
+    const moved = () => buildImportFromEstimate(takeoff([
+      L("Slab 1", "e3", "Slab on Ground", "Concrete", "N32 concrete", "m³", 12), L("PF10", "e2", "Pad Footing", "Concrete", "N32 concrete", "m³", 2),
+      L("PF2", "e1", "Pad Footing", "Concrete", "N32 concrete", "m³", 1), L("SF1", "e4", "Strip Footing", "Concrete", "N25 concrete", "m³", 4),
+    ])).quote;
+    const open = ER.reconcileEstimateImport({ ...q1, status: "Estimating" }, moved(), { rates });
+    assertTrue(ER.publishIsSafe(open.report).auto === true && open.report.updated.length === 1 && card(open.quote, "slab_on_ground").qtys[K32] === 12 && open.report.unchanged.length === 2);
+    assertTrue(ER.reconcileEstimateImport({ ...q1, status: "Estimating" }, buildImportFromEstimate(T1()).quote).report.nothing === true, "the same takeoff again: nothing to do");
+    for (const status of ["Submitted", "Completed Estimating", "Successful", "Deadline Missed"]) {
+      const rep = ER.reconcileEstimateImport({ ...q1, status }, moved(), { rates }).report;
+      assertTrue(rep.locked === true && ER.publishIsSafe(rep).auto === false && new RegExp(status).test(ER.publishIsSafe(rep).why), status + " is never changed on its own");
+    }
+    assertTrue(ER.isLockedQuote({ status: "Submitted" }) && !ER.isLockedQuote({ status: "On Hold" }) && !ER.isLockedQuote({ status: "Measuring" }) && !ER.isLockedQuote({}));
+    // imported before estQtys existed: Estimates' figure is taken where the publish carries one; a figure it does not carry is kept and listed
+    const legacy = JSON.parse(JSON.stringify(q1)); legacy.items.forEach((it) => { delete it.estQtys; delete it.estMeasure; delete it.estLabel; delete it.estDescription; delete it.source; });
+    const KP = rateKey("CONCRETE PUMPING", "Pumped volume", "m3"); card(legacy, "slab_on_ground").qtys[KP] = 10; card(legacy, "slab_on_ground").label = "Garage slab";
+    const lg = ER.reconcileEstimateImport({ ...legacy, status: "Estimating" }, moved(), { rates });
+    const ls = card(lg.quote, "slab_on_ground");
+    assertTrue(ls.qtys[K32] === 12 && ls.qtys[KP] === 10 && ls.label === "Garage slab" && ls.estQtys[K32] === 12 && lg.report.legacy === 3 && lg.report.keptUnknown.length === 1 && lg.report.keptUnknown[0].rows[0].qty === 10 && ER.publishIsSafe(lg.report).auto === false, JSON.stringify(lg.report.keptUnknown));
+    // …and from then on it is tracked: the next publish is exact and safe
+    const next = ER.reconcileEstimateImport(lg.quote, moved(), { rates });
+    assertTrue(next.report.keptUnknown.length === 0 && next.report.nothing === true && card(next.quote, "slab_on_ground").qtys[KP] === 10);
+    // imported before cards were tagged at all: matched by element type, nothing duplicated
+    const untagged = JSON.parse(JSON.stringify(legacy)); untagged.items.forEach((it) => { delete it.fromEstimate; });
+    const ut = ER.reconcileEstimateImport({ ...untagged, status: "Estimating" }, moved(), { rates });
+    assertTrue(ut.quote.items.length === 3 && ut.report.added.length === 0 && ut.report.removed.length === 0 && card(ut.quote, "slab_on_ground").qtys[K32] === 12 && card(ut.quote, "slab_on_ground").fromEstimate === true);
+    // geometry follows Estimates unless it was retyped in Quotes
+    const g1 = buildImportFromEstimate({ ...T1(), elementGeometry: { e3: { areaM2: 100 } } }).quote; const gs = card(g1, "slab_on_ground");
+    assertTrue(gs.measureM2 === 100 && gs.estMeasure.measureM2 === 100);
+    const g2 = () => buildImportFromEstimate({ ...T1(), elementGeometry: { e3: { areaM2: 120 } } }).quote;
+    assertTrue(card(ER.reconcileEstimateImport({ ...g1, status: "Estimating" }, g2()).quote, "slab_on_ground").measureM2 === 120);
+    gs.measureM2 = 95;
+    assertTrue(card(ER.reconcileEstimateImport({ ...g1, status: "Estimating" }, g2()).quote, "slab_on_ground").measureM2 === 95, "an area retyped in Project Geometry is kept");
+    // the waiting list (this browser)
+    const mem = {}; const st = { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = v; }, removeItem: (k) => { delete mem[k]; } };
+    assertTrue(ER.setPendingPublish("p1", { a: 1 }, st, "t1") && ER.readPendingPublishes(st).p1.payload.a === 1 && ER.readPendingPublishes(st).p1.at === "t1");
+    ER.clearPendingPublish("p1", st); assertTrue(!("p1" in ER.readPendingPublishes(st)) && !(ER.ESTIMATE_PENDING_KEY in mem) && ER.setPendingPublish("", {}, st) === false);
+  });
+
+  check("Re-publish and save safeguards: the wiring — Quotes never replaces the bridge's cards again, the open editor applies a publish itself, a refused save is never called saved", () => {
+    const app = fs.readFileSync(new URL("../src/App.jsx", import.meta.url), "utf8");
+    assertTrue(!/items: \[\.\.\.freshQuote\.items, \.\.\.manualKept\]/.test(app) && !/manualKept/.test(app), "the replace-everything merge is gone");
+    assertTrue(/setPendingPublish\(existing\.id, estimateExport\);\s*\n\s*if \(existing\.id === activeIdRef\.current\) \{ setEstimateTick/.test(app), "a publish for the project the editor holds is handed to the editor");
+    assertTrue(/if \(publishIsSafe\(out\.report\)\.auto && existing\.id !== activeIdRef\.current\) \{\s*\n\s*const landed = await writeQuoteChecked\(existing\.storageKey, out\.quote\);/.test(app), "elsewhere it is applied only when safe, with a checked write");
+    assertTrue(/keepVersion\("before-estimates"\)/.test(app) && /setQuote\(\(q\) => reconcileEstimateImport\(q, fresh, choices\)\.quote\);/.test(app) && /if \(!estPending \|\| !estFresh \|\| staleBuild\(\)\) return;/.test(app), "the editor applies through its own state, a version kept first, never from an older build");
+    assertTrue(/openOnes\[openOnes\.length - 1\] \|\| sameTakeoff\[0\]/.test(app), "a takeoff with a revision publishes to the open one, never to the submitted original while another exists");
+    assertTrue(!/await writeQuote\(entry\.storageKey, freshQuote\);\s*\n\s*setProjects/.test(app) && (app.match(/const landed = await writeQuote(Checked)?\(entry\.storageKey/g) || []).length >= 4, "no list entry is added for a row that did not land");
+    assertTrue(/keepVersion\("before-autosort"\)/.test(app) && /data-testid="auto-sort-button"/.test(app));
+    const pj = fs.readFileSync(new URL("../src/lib/projects.js", import.meta.url), "utf8");
+    assertTrue(/export async function writeQuote\(storageKey, quote\) \{[\s\S]{0,500}return writeQuoteChecked\(storageKey, quote\);\s*\n\}/.test(pj), "writeQuote IS the checked write: the dashboard's copy moves only when the row landed");
+    const atoms = fs.readFileSync(new URL("../src/components/atoms.jsx", import.meta.url), "utf8");
+    assertTrue(/syncing: \{/.test(atoms) && /STATUS_MAP\[status\] \|\| STATUS_MAP\.unknown/.test(atoms) && !/STATUS_MAP\[status\] \|\| STATUS_MAP\.saved/.test(atoms), "a status the badge does not know is never shown as Saved");
+    const bridge = fs.readFileSync(new URL("../src/lib/estimateImport.js", import.meta.url), "utf8");
+    assertTrue(/const orderedItems = autoSortItems\(mergedItems,/.test(bridge) && /items: orderedItems,/.test(bridge) && !/ELEMENT_ORDER = \[/.test(bridge), "the import order is read off the catalogue, never a second list");
+    const rev = fs.readFileSync(new URL("../src/components/EstimatePublishReview.jsx", import.meta.url), "utf8");
+    assertTrue(!/computeElementCost|computeRowTotal/.test(rev), "the review screen prices nothing itself");
+    for (const id of ["estimate-update", "estimate-update-review", "estimate-review", "estimate-review-apply", "estimate-review-copy", "estimate-review-ack", "estimate-conflict-take", "estimate-removed-tick", "estimate-applied"]) assertTrue(rev.includes(`"${id}"`), id);
   });
 }
 

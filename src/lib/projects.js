@@ -421,21 +421,10 @@ export async function readQuotes(storageKeys) {
  * useStoredState owns writes — this bypasses it deliberately because there
  * is no mounted editor yet to own the save. */
 export async function writeQuote(storageKey, quote) {
-  if (supabaseEnabled) {
-    try {
-      const stamp = new Date().toISOString();
-      await supabase.from(TABLE).upsert({ key: storageKey, value: quote, updated_at: stamp });
-      writeMirror(summaryMirrorKey(storageKey), stripForSummary(quote), stamp);
-    } catch {
-      /* best-effort */
-    }
-    return;
-  }
-  try {
-    window.localStorage.setItem(storageKey, JSON.stringify(quote));
-  } catch {
-    /* best-effort */
-  }
+  // The checked write, and its answer. Until 10 Dec 2026 this ignored the error the database returned and
+  // updated the dashboard's copy anyway — so a row the cloud had REFUSED still read as saved on the list. The
+  // copy is now written only when the row landed (writeQuoteChecked), and the caller is told which it was.
+  return writeQuoteChecked(storageKey, quote);
 }
 
 /** As `writeQuote`, but ANSWERS whether the row landed — for a caller that must not add an index entry

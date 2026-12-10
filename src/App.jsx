@@ -43,6 +43,9 @@ import { useStoredState } from "./lib/storage.js";
 import { duplicateQuote } from "./lib/projectDuplicate.js";
 import { PROJECTS_INDEX_KEY, newProjectEntry, migrateLegacyQuote, deleteQuote, writeQuote, writeQuoteChecked, readQuote, readQuoteSummariesDetailed, publishQuoteToCostPlanner, mirrorQuoteSummary } from "./lib/projects.js";
 import { ESTIMATE_EXPORT_KEY, buildImportFromEstimate } from "./lib/estimateImport.js";
+import { reconcileEstimateImport, publishIsSafe, isLockedQuote, readPendingPublishes, setPendingPublish, clearPendingPublish } from "./lib/estimateReconcile.js";
+import EstimatePublishReview, { EstimateUpdateBand, EstimateAppliedNote } from "./components/EstimatePublishReview.jsx";
+import AutoSortModal from "./components/AutoSortModal.jsx";
 import { ESTIMATE_BASIS_KEY, BASIS_PROJECT_WIDE, validBasisPayload, matchBasisProject, applyBasisToQuote, basisDestinations, basisNeedsDestination, basisLastDestination } from "./lib/estimateBasis.js";
 import BasisPushNotice from "./components/BasisPushNotice.jsx";
 import { SaveBadge } from "./components/atoms.jsx";
@@ -347,7 +350,7 @@ export default function App() {
     if (!settled(projectsStatus)) return;
 
     const importFromEstimateExport = async (estimateExport) => {
-      const { quote: freshQuote } = buildImportFromEstimate(estimateExport);
+      const { quote: freshQuote } = buildImportFromEstimate(estimateExport, { elementTypes: allElementTypes });
       const estimateSessionId = estimateExport?.project?.estimateSessionId || null;
       freshQuote.importMeta = { ...freshQuote.importMeta, estimateSessionId };
 
@@ -364,39 +367,41 @@ export default function App() {
       // into that project — quantities/flags refresh, while Quotes-side
       // settings (rates, GFA, margins, markups) are kept — instead of piling
       // up "Project X (from Estimates)" duplicates.
+      // Several projects can carry the same takeoff (a copy made as a new revision of a submitted quote): the
+      // publish goes to the newest one that is still OPEN work, and to a finished one only when there is no other.
+      const sameTakeoff = estimateSessionId ? projects.filter((p) => quotesByKey[p.storageKey]?.importMeta?.estimateSessionId === estimateSessionId) : [];
+      const openOnes = sameTakeoff.filter((p) => !isLockedQuote(quotesByKey[p.storageKey]));
       const existing =
-        (estimateSessionId &&
-          projects.find(
-            (p) => quotesByKey[p.storageKey]?.importMeta?.estimateSessionId === estimateSessionId
-          )) ||
+        openOnes[openOnes.length - 1] || sameTakeoff[0] ||
         projects.find((p) => {
           const q = quotesByKey[p.storageKey];
           return q?.importMeta?.importedAt && q?.projectName === freshQuote.projectName;
         });
       if (existing) {
+        // A re-publish RECONCILES with the project (lib/estimateReconcile.js): Estimates moves only what it
+        // measured, and everything typed in Quotes stays. Until 10 Dec 2026 the bridge-made cards were REPLACED
+        // by freshly built ones here, so crew days, quote amounts, margins, packages and drawings on them were
+        // lost with every publish — and the write was made from this level behind an editor that might be
+        // holding the project. Now the publish is kept as PENDING for that project and:
+        //   - when the project is the one open in the editor, the editor applies it through its own setQuote;
+        //   - otherwise it is applied here only when it is safe to (open work, no conflict, nothing removed)
+        //     with a checked write; anything else waits for a person, in the project.
+        setPendingPublish(existing.id, estimateExport);
+        if (existing.id === activeIdRef.current) { setEstimateTick((n) => n + 1); return; }
         const prev = await readQuote(existing.storageKey);
         if (!prev) {
-          // The full row could not be read right now: writing anything from a
-          // summary copy would drop the drawings, and creating a new project
-          // would duplicate this one. Leave everything as it is — a re-publish
-          // from Estimates tries again.
-          console.warn("Estimates import: could not read the matched project's full row; nothing was changed", existing.storageKey);
+          // The full row could not be read right now: the publish stays pending and is applied when the project is opened.
+          console.warn("Estimates import: could not read the matched project's full row; the publish waits for the project to be opened", existing.storageKey);
+          setEstimateTick((n) => n + 1);
           return;
         }
-        // Estimates owns the bridge-created cards (fromEstimate) — those are
-        // replaced with the fresh publish. Cards the estimator added by hand
-        // on this project are kept alongside them. (Projects imported before
-        // the fromEstimate tag existed have no way to tell the two apart, so
-        // they keep the original replace-everything behaviour.)
-        const prevItems = Array.isArray(prev.items) ? prev.items : [];
-        const postTagEra = prevItems.some((it) => it.fromEstimate);
-        const manualKept = postTagEra ? prevItems.filter((it) => !it.fromEstimate) : [];
-        await writeQuote(existing.storageKey, {
-          ...prev,
-          items: [...freshQuote.items, ...manualKept],
-          importFlags: freshQuote.importFlags,
-          importMeta: freshQuote.importMeta,
-        });
+        const out = reconcileEstimateImport(prev, freshQuote, { elementTypes: allElementTypes });
+        if (out.report.nothing) { clearPendingPublish(existing.id); setEstimateTick((n) => n + 1); return; }
+        if (publishIsSafe(out.report).auto && existing.id !== activeIdRef.current) {
+          const landed = await writeQuoteChecked(existing.storageKey, out.quote);
+          if (landed) clearPendingPublish(existing.id);
+        }
+        setEstimateTick((n) => n + 1);
         return;
       }
       if (failed.length > 0) {
@@ -406,7 +411,10 @@ export default function App() {
         return;
       }
       const entry = newProjectEntry();
-      await writeQuote(entry.storageKey, freshQuote);
+      // The row first, the list entry only when it landed (as for a duplicate): a write the cloud refused must
+      // never leave an "Untitled project" entry with nothing behind it.
+      const landed = await writeQuoteChecked(entry.storageKey, freshQuote);
+      if (!landed) { console.warn("Estimates import: the new project could not be saved; nothing was added"); return; }
       setProjects((ps) => [...ps, entry]);
       setActiveId(entry.id);
     };
@@ -446,6 +454,10 @@ export default function App() {
   // and the pushed lines were gone the same minute. The hand-off stays in
   // localStorage until it is applied or discarded.
   const [basisPush, setBasisPush] = useState(null);
+  // A publish from Estimates waiting on a project (lib/estimateReconcile.js): the tick tells the open editor and
+  // the Dashboard to read the pending list again.
+  const [estimateTick, setEstimateTick] = useState(0);
+  const activeIdRef = useRef(activeId); activeIdRef.current = activeId;
   const basisBusy = useRef(false);
   const basisHeld = useRef(null); // the hand-off already being asked about / applied (its `at`), so a re-run of the effect does not restart it
   const receiveBasis = async (payload, forcedId) => {
@@ -558,7 +570,9 @@ export default function App() {
     const quote = exists
       ? { ...parsed.quote, projectName: `${parsed.quote.projectName || "Untitled project"} (from file)` }
       : parsed.quote;
-    await writeQuote(entry.storageKey, quote);
+    // The row first; the list entry only when it landed (a refused write must not leave an entry with no row).
+    const landed = await writeQuote(entry.storageKey, quote);
+    if (!landed) { alert(`${fileName || "That file"} could not be saved to the cloud, so no project was added. Try again in a moment.`); return; }
     setProjects((ps) => [...ps, entry]);
     setActiveId(entry.id);
   };
@@ -580,6 +594,24 @@ export default function App() {
     if (!landed) return { ok: false, error: "The copy could not be saved, so no project was added. Try again in a moment." };
     setProjects((ps) => [...ps, entry]);
     return { ok: true, id: entry.id, name: made.name, repriced: made.repriced, prefillOff: made.prefillOff, from: made.quote.copiedFrom.name };
+  };
+
+  // "Apply to a copy (new revision)" on an Estimates update: the reconciled quote is saved as a NEW project
+  // (duplicateQuote's rules: open status, today's rates, records of the original not carried) and the original
+  // is left exactly as it stands. Row first, list entry only when it landed.
+  const createRevision = async (sourceId, reconciled) => {
+    if (!reconciled) return { ok: false, error: "There was nothing to copy." };
+    const { map } = await readQuoteSummariesDetailed(projects.map((p) => p.storageKey));
+    const existingNames = Object.values(map || {}).map((q) => q && q.projectName).filter(Boolean);
+    const now = new Date();
+    const made = duplicateQuote(reconciled, { existingNames, today: `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`, defaultStatus: prefStatus(), by: workUser(portalUser()) || null, sourceId, at: now.toISOString() });
+    if (!made) return { ok: false, error: "There was nothing to copy." };
+    const entry = newProjectEntry();
+    const landed = await writeQuoteChecked(entry.storageKey, made.quote);
+    if (!landed) return { ok: false, error: "The copy could not be saved, so no project was added. Try again in a moment." };
+    setProjects((ps) => [...ps, entry]);
+    setActiveId(entry.id);
+    return { ok: true, id: entry.id, name: made.name };
   };
 
   // A Cost per m² budget turned into a full quote (lib/easyQuote.js easyProjectQuote): the row is written FIRST and
@@ -699,6 +731,8 @@ export default function App() {
       basisPush={basisPush && basisPush.stage === "apply" && basisPush.projectId === activeProject.id ? basisPush : null}
       onBasisApplied={basisApplied}
       onBasisDiscard={discardBasis}
+      estimateTick={estimateTick}
+      onEstimateCopy={createRevision}
     />
     </>
   );
@@ -711,7 +745,7 @@ function staleBuild() {
   try { return !!(window.parent && window.parent.gradconStaleBuild); } catch { return false; }
 }
 
-function ProjectEditor({ project, allProjects, rates: liveRates, setRates: setLiveRates, ratesStatus, rateChanges, saveProjectsNow, onBack, isDraft, onPromote, elementTypes, categoryOrder, sectionOrder, customTypes, setCustomTypes, basisPush, onBasisApplied, onBasisDiscard }) {
+function ProjectEditor({ project, allProjects, rates: liveRates, setRates: setLiveRates, ratesStatus, rateChanges, saveProjectsNow, onBack, isDraft, onPromote, elementTypes, categoryOrder, sectionOrder, customTypes, setCustomTypes, basisPush, onBasisApplied, onBasisDiscard, estimateTick, onEstimateCopy }) {
   const [quote, setQuoteStored, quoteStatus, saveQuoteNow, quoteLoaded] = useStoredState(project.storageKey, blankQuote());
   // Every write made IN THIS TAB goes through setQuote and is counted; a copy
   // that arrives from another device (the hook's own remote apply) is not.
@@ -1117,6 +1151,62 @@ function ProjectEditor({ project, allProjects, rates: liveRates, setRates: setLi
   // reads the TICKED packages' elements only — the packages act individually and come together by the summary ticks
   const [projGeoOpen, setProjGeoOpen] = useState(false);
   const tickedItems = useMemo(() => itemsInPackages(quote, items, summaryExcluded), [quote, items, summaryExcluded]);
+  // ---- A publish from Estimates waiting on THIS project (lib/estimateReconcile.js) ----
+  // It is applied HERE, through this editor's own state, once the row has loaded — never patched into the row
+  // behind an open editor. Safe (open work, no conflict, nothing removed) → applied at once, a version kept
+  // first; anything else → the band, and the review. A tab on an older build never applies one.
+  const [estPending, setEstPending] = useState(null);
+  const [estReview, setEstReview] = useState(false);
+  const [estNote, setEstNote] = useState(null);
+  const estDoneRef = useRef(null);
+  useEffect(() => { setEstPending(isDraft ? null : (readPendingPublishes()[project.id] || null)); }, [project.id, estimateTick, isDraft]);
+  const estFresh = useMemo(() => {
+    if (!estPending) return null;
+    try {
+      const fresh = buildImportFromEstimate(estPending.payload, { elementTypes }).quote;
+      fresh.importMeta = { ...fresh.importMeta, estimateSessionId: estPending.payload?.project?.estimateSessionId || null };
+      return fresh;
+    } catch { return null; }
+  }, [estPending, elementTypes]);
+  const estReady = !!estFresh && quoteLoaded && quoteStatus !== "loading";
+  const estPlan = useMemo(() => (estReady ? reconcileEstimateImport(quote, estFresh, { rates, elementTypes }).report : null), [estReady, quote, estFresh, rates, elementTypes]);
+  const estimateNote = (r) => {
+    const parts = [r.updated.length ? `${r.updated.length} element${r.updated.length === 1 ? "" : "s"} updated` : "", r.added.length ? `${r.added.length} added` : "", r.removed.filter((x) => x.removed).length ? `${r.removed.filter((x) => x.removed).length} removed` : ""].filter(Boolean);
+    const kept = [r.conflicts.length ? `${r.conflicts.length} figure${r.conflicts.length === 1 ? "" : "s"} typed in Quotes kept` : "", r.removed.filter((x) => !x.removed).length ? `${r.removed.filter((x) => !x.removed).length} card${r.removed.filter((x) => !x.removed).length === 1 ? "" : "s"} no longer in the takeoff kept` : ""].filter(Boolean);
+    return `Estimates update applied: ${parts.join(", ") || "no element changed"}${kept.length ? ` — ${kept.join(", ")}` : ""}. Everything typed on this quote in Quotes was left as it was.`;
+  };
+  const applyEstimate = (opts = {}) => {
+    if (!estPending || !estFresh || staleBuild()) return;
+    estDoneRef.current = estPending.at;
+    const fresh = estFresh; const choices = { takeEstimate: opts.takeEstimate, removeIds: opts.removeIds, skipIds: opts.skipIds, elementTypes };
+    const report = reconcileEstimateImport(quote, fresh, { ...choices, rates }).report;
+    keepVersion("before-estimates").catch(() => { /* the live row is the moving copy */ });
+    setQuote((q) => reconcileEstimateImport(q, fresh, choices).quote);
+    clearPendingPublish(project.id); setEstPending(null); setEstReview(false);
+    setEstNote(estimateNote(report));
+  };
+  const discardEstimate = () => { if (estPending) estDoneRef.current = estPending.at; clearPendingPublish(project.id); setEstPending(null); setEstReview(false); };
+  const copyEstimate = async (opts = {}) => {
+    if (!estPending || !estFresh || !onEstimateCopy) return;
+    const out = reconcileEstimateImport(quote, estFresh, { takeEstimate: opts.takeEstimate, removeIds: opts.removeIds, skipIds: opts.skipIds, elementTypes });
+    const made = await onEstimateCopy(project.id, out.quote);
+    if (made && made.ok) { clearPendingPublish(project.id); setEstPending(null); setEstReview(false); }
+    else setEstNote((made && made.error) || "The copy could not be made. Nothing was changed.");
+  };
+  useEffect(() => {
+    if (!estPlan || !estPending || estDoneRef.current === estPending.at) return;
+    if (estPlan.nothing) { discardEstimate(); return; }
+    if (publishIsSafe(estPlan).auto) applyEstimate();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [estPlan, estPending]);
+  // Auto-sort (lib/elementOrder.js): only ever from its button, after the preview; a version is kept first.
+  const [autoSortOpen, setAutoSortOpen] = useState(false);
+  const applyAutoSort = (ids) => {
+    keepVersion("before-autosort").catch(() => { /* the live row is the moving copy */ });
+    setItems((list) => { const by = new Map(list.map((it) => [it.id, it])); const out = ids.map((id) => by.get(id)).filter(Boolean); list.forEach((it) => { if (!ids.includes(it.id)) out.push(it); }); return out; });
+    setAutoSortOpen(false);
+  };
+
   // Estimates' compiled assumptions (lib/estimateBasis.js) are written HERE, through this editor's own state, once the
   // project's row has loaded — never patched into the row behind it. On a project with packages the estimator is
   // ALWAYS asked where they go (a package's own Assumptions, or the project-wide list); a plain project has the one
@@ -1661,6 +1751,10 @@ function ProjectEditor({ project, allProjects, rates: liveRates, setRates: setLi
             title={quote.easyBudget ? "Made from a Quick Quote budget — check these before you price it" : undefined}
             onDismiss={() => setQuote((q) => ({ ...q, importFlags: undefined }))}
           />
+          <EstimateAppliedNote note={estNote} onClose={() => setEstNote(null)} />
+          {estPending && estPlan && !estPlan.nothing && !publishIsSafe(estPlan).auto && (
+            <EstimateUpdateBand pending={estPending} report={estPlan} onReview={() => setEstReview(true)} onDiscard={discardEstimate} />
+          )}
           <HandoverBanner
             quote={quote}
             items={items}
@@ -1681,6 +1775,13 @@ function ProjectEditor({ project, allProjects, rates: liveRates, setRates: setLi
           <AddElementBar onAdd={addElement} elementTypes={elementTypes} categoryOrder={categoryOrder} packages={packages} targetPackage={packages.some((p) => p.id === addInto) ? addInto : (packages[0] ? packages[0].id : "")} onTargetPackage={setAddInto} stages={STAGE_OPTIONS} targetStage={addStage} onTargetStage={setAddStage} />
           <PackagesBar packages={packages} totals={packageTotals} onAdd={addPackage} quote={quote} />
           {items.length > 0 && <GroupByToggle value={groupBy} onChange={setGroupBy} />}
+          {items.length > 1 && (
+            <button type="button" onClick={() => setAutoSortOpen(true)} data-testid="auto-sort-button" title="Put the elements in the catalogue's construction order — you see the proposed order first" className="print:hidden mb-3 ml-2 inline-flex items-center gap-1.5 rounded-md border border-neutral-300 bg-white px-2.5 py-1 text-xs font-medium text-neutral-700 hover:bg-neutral-50">
+              Auto-sort elements…
+            </button>
+          )}
+          {autoSortOpen && <AutoSortModal items={items} quote={quote} elementTypes={elementTypes} onApply={applyAutoSort} onClose={() => setAutoSortOpen(false)} />}
+          {estReview && estFresh && <EstimatePublishReview quote={quote} fresh={estFresh} rates={rates} elementTypes={elementTypes} onApply={applyEstimate} onApplyToCopy={copyEstimate} onClose={() => setEstReview(false)} />}
           {packages.length === 0 && (
             <ProjectGeometryPanel
               items={items}

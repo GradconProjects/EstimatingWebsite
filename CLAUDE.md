@@ -6697,6 +6697,59 @@ flags once, on the freshly-created project; dismissing just clears
 `quote.importFlags`. Extend `ESTIMATE_TYPE_MAP` there (not `catalog.js`)
 if Estimates gains an element type Quotes already has a match for.
 
+**A re-publish RECONCILES — it never replaces the bridge's cards (Estimates 2.0 brief, phase 1, 10 Dec 2026; on
+`feature/estimates-v2`, see `docs/ESTIMATES_2.md`).** Until then a second publish of the same takeoff swapped every
+`fromEstimate` card for a freshly built one, so everything typed on those cards in Quotes went with them, and the
+write was made from the App level behind an editor that might be holding the project. Rules:
+1. **Estimates owns what it measured; Quotes owns everything else.** `buildImportFromEstimate` stamps each card with
+   its SOURCE (`item.source = {kind: "estimate", typeId, elements: [{id, name, qtys, measure…}]}` — the takeoff
+   elements combined into it, each with its own contribution) and with what Estimates wrote (`estQtys`,
+   `estMeasure`, `estLabel`, `estDescription`). `src/lib/estimateReconcile.js` (pure, verify-covered):
+   `estimateKey(item)` is the card's identity across publishes (one card per element type — never its name or
+   place); `reconcileEstimateImport(prev, fresh, {rates, elementTypes, takeEstimate, removeIds, skipIds})` →
+   `{quote, report}`. On a matched card only the quantities and geometry that are STILL Estimates' own
+   (`qty === estQty`) move to the new figure; a figure retyped in Quotes is kept and, when Estimates has moved too,
+   listed in `report.conflicts` (kept / estimate / was); a key Estimates never wrote is not looked at; the name and
+   description follow Estimates only while they are still Estimates'. Everything else on the card — id, crew sheet,
+   rate overrides, margins, package, stage, scope, provisional, drawings, custom rows, Done, the trail — is carried
+   through. A card whose element type left the takeoff is KEPT (`estimateRemoved`, `report.removed`) until the
+   estimator ticks it for removal. Hand-made cards are untouched; the quote's order is kept and a new card is slotted
+   in by the catalogue (`insertIndexFor`). A quote from before `estQtys` existed takes Estimates' figure where the
+   publish carries one and keeps-and-lists any other quantity (`report.keptUnknown`); one from before cards were
+   tagged is matched by element type. **A new field the bridge writes on a card goes into the `est…` record too, or
+   a later publish cannot tell it from a figure typed in Quotes.**
+2. **Applied on its own only when safe** (`publishIsSafe(report)`): open work, no conflict, nothing removed, nothing
+   unexplained. A quote in `RATES_LOCKED_STATUSES` (`isLockedQuote`) is NEVER changed on its own.
+3. **The write is the open editor's, or a checked one.** `App.jsx` keeps the publish as PENDING
+   (`localStorage["gradcon-estimate-pending"][projectId]`, `setPendingPublish` / `readPendingPublishes` /
+   `clearPendingPublish`) and: the project open in the editor → the editor applies it through its own `setQuote`
+   (`applyEstimate`, a `before-estimates` version kept first, never from a stale build); any other project → applied
+   at the App level only when safe, through `writeQuoteChecked`; otherwise it waits and the project shows
+   `EstimateUpdateBand` (`estimate-update`: why, the counts, direct cost before → after, **Review the changes**,
+   Discard). `EstimatePublishReview` (`estimate-review`) lists conflicts (tick "Take Estimates'"), cards no longer
+   in the takeoff (tick "Remove from this quote", with what Quotes-side work each carries — `quotesSideWork`),
+   updated elements (each change from → to, a tick per element), new elements (a tick each), what was kept
+   unexplained, and the cost with the choices ticked — the review prices nothing itself, it re-runs the reconcile.
+   **Apply to this quote** (a locked quote needs the "Change this <status> quote" tick), **Apply to a copy (new
+   revision)** (`createRevision` → `duplicateQuote`: the original is left exactly as it stands, the copy is open
+   work at today's rates and is opened) or Not now. A takeoff with several projects publishes to the newest OPEN
+   one, and to a finished one only when there is no other.
+4. **A new import lands in the catalogue's construction order** (`src/lib/elementOrder.js`, pure): package (the
+   quote's own order, unassigned last) → stage (`elementStage`) → `CATEGORY_ORDER` → `SECTION_ORDER` → the type's
+   place in `ELEMENT_TYPES` → natural numbering (`naturalCompare`: PF2 before PF10) → the place it had.
+   **Never a second order list.** An existing quote is never re-ordered on its own: **Auto-sort elements…**
+   (`auto-sort-button` → `AutoSortModal`: the proposed order with what would move, Apply, a `before-autosort`
+   version kept) moves cards and changes no figure.
+5. **Save safeguards from the same review**: `writeQuote` IS `writeQuoteChecked` (the dashboard's copy moves only
+   when the row landed; no list entry is added for a row that did not — the Estimates import and the .json import
+   now check); `SaveBadge` knows `syncing` and shows an unknown status as "Checking…", never "Saved";
+   Estimates' `localCopySynced` counts a browser copy as held by the cloud only when its own save time can be read.
+`verify.mjs` covers the order, the reconcile (kept work, the conflict, the removed card, choices, a second publish
+adding nothing, locked statuses, both older eras, geometry, the waiting list) and the wiring;
+`test-republish.mjs` proves it in the browser on mock data — a new import in order, a safe update applied by the
+open editor, a conflict reviewed and applied, Auto-sort, a Submitted quote left alone with the update on a copy, and
+the next publish landing on that copy (32 checks).
+
 ## Known limitations, on purpose (not oversights)
 
 - **The DATABASE has no auth yet (stage 2 of "Sign-in" above is not done).** The server functions
