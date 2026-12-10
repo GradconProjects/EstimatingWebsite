@@ -7871,6 +7871,149 @@ check("Estimates saves with a full browser (Boma, 8 Dec 2026: \"Save failed — 
   });
 }
 
+/* ---- Estimates 2.0 workspace (phase 2): a third, opt-in layout. Pure logic in portal/estimates-v2.js; it measures nothing and saves nothing into a takeoff. ---- */
+{
+  const v2Src = fs.readFileSync(new URL("../portal/estimates-v2.js", import.meta.url), "utf8");
+  const v2Ui = fs.readFileSync(new URL("../portal/estimates-v2-ui.js", import.meta.url), "utf8");
+  const v2Css = fs.readFileSync(new URL("../portal/estimates-v2.css", import.meta.url), "utf8");
+  const V = {}; runInNewContext(v2Src, V, { filename: "estimates-v2.js" });
+  // values made inside the module's own context are compared by what they hold
+  const same = (got, want, msg) => assert.equal(JSON.stringify(got), JSON.stringify(want), msg);
+  const rows = [
+    { id: "EL01", label: "SF1", type: "Strip Footing", typeGroup: "Foundations", level: "L0", zone: "North", pour: "P1", status: "reviewed", conc: 6, reoKg: 200, form: 20, warnings: 0 },
+    { id: "EL02", label: "PF1", type: "Pad Footing", typeGroup: "Foundations", level: "L0", zone: "", pour: "P2", status: "draft", conc: 4, reoKg: 100, form: 0, warnings: 2 },
+    { id: "EL03", label: "Slab", type: "Slab on Ground", typeGroup: "Ground Structure", level: "L0", zone: "North", pour: "P10", status: "stale", conc: 50, reoKg: 4000, form: 70, warnings: 1 },
+    { id: "EL04", label: "C1", type: "Column", typeGroup: "Vertical Structure", level: "L10", zone: "", pour: "", status: "imported", conc: 5, reoKg: 900, form: 40, warnings: 0 },
+    { id: "EL05", label: "C2", type: "Column", typeGroup: "Vertical Structure", level: "L2", zone: "", pour: "", status: "draft", conc: 2, reoKg: 400, form: 20, warnings: 0 },
+  ];
+
+  check("Estimates 2.0: the panel layout a browser remembers is always safe to apply — sizes inside their limits, the calculator never squeezed, rubbish read as the defaults", () => {
+    const D = V.V2_LAYOUT_DEFAULTS, LIM = V.V2_LIMITS;
+    assert.equal(V.V2_PREF, "estUiV2"); assert.equal(V.V2_LAYOUT_KEY, "gradcon-est-v2-layout");
+    const d = V.v2NormalizeLayout(null, { width: 1920, height: 1080 });
+    assert.equal(d.navW, D.navW); assert.equal(d.inspW, D.inspW); assert.equal(d.dockH, D.dockH);
+    assertTrue(d.navOpen === true && d.inspOpen === true && d.dockOpen === false && d.groupBy === "type" && d.dockTab === "lines", "the defaults");
+    for (const bad of ["x", 7, [], { navW: "wide", inspW: -5, dockH: NaN, groupBy: "colour", dockTab: "nope", navOpen: "yes", collapsed: [1] }]) {
+      const n = V.v2NormalizeLayout(bad, { width: 1920, height: 1080 });
+      assert.equal(n.navW, D.navW, "an unreadable width is the default"); assert.equal(n.groupBy, "type"); assert.equal(n.dockTab, "lines"); assert.equal(n.navOpen, true);
+      assert.equal(Object.keys(n.collapsed).length, 0);
+    }
+    const big = V.v2NormalizeLayout({ navW: 5000, inspW: 5000, dockH: 5000 }, { width: 4000, height: 2000 });
+    assert.equal(big.navW, LIM.navW[1]); assert.equal(big.inspW, LIM.inspW[1]); assert.equal(big.dockH, LIM.dockH[1]);
+    const small = V.v2NormalizeLayout({ navW: 10, inspW: 10, dockH: 10 }, { width: 4000, height: 2000 });
+    assert.equal(small.navW, LIM.navW[0]); assert.equal(small.inspW, LIM.inspW[0]); assert.equal(small.dockH, LIM.dockH[0]);
+    // a laptop: both panels asked wide — they give way so the calculator keeps its minimum
+    const lap = V.v2NormalizeLayout({ navW: 420, inspW: 520 }, { width: 1366, height: 768 });
+    assertTrue(lap.navW + lap.inspW <= 1366 - LIM.canvasMin - 60, "the calculator keeps at least " + LIM.canvasMin + " px on a 1366 laptop: " + lap.navW + " + " + lap.inspW);
+    assertTrue(lap.navW >= LIM.navW[0] && lap.inspW >= LIM.inspW[0], "…and neither panel goes under its own minimum");
+    const closed = V.v2NormalizeLayout({ navW: 420, inspW: 520, navOpen: false }, { width: 1366, height: 768 });
+    assert.equal(closed.navW, 420, "a closed panel takes no room, so it is not shrunk");
+    assert.equal(V.v2NormalizeLayout({ dockH: 500 }, { width: 1920, height: 600 }).dockH, 360, "the results panel never takes more than 60% of the window");
+    assert.deepEqual(Object.keys(V.v2NormalizeLayout({ collapsed: { "level:l0": true, "level:l1": false, x: "yes" }, extra: 1 }, null).collapsed), ["level:l0"], "only folded groups are kept, unknown keys dropped");
+    assert.equal(V.v2NormalizeLayout({ extra: 1 }, null).extra, undefined);
+    assert.equal(V.v2Resize(d, "navW", 351.6, { width: 1920, height: 1080 }).navW, 352);
+    assert.equal(V.v2Resize(d, "navW", 9999, { width: 1920, height: 1080 }).navW, LIM.navW[1]);
+  });
+
+  check("Estimates 2.0: the navigator's groups drop nothing, add up to the takeoff and read in an estimator's order (L2 before L10, untagged last, changed-since-review first)", () => {
+    const sum = (gs, k) => gs.reduce((s, g) => s + g[k], 0);
+    for (const by of V.V2_GROUP_BYS.map((g) => g.key)) {
+      const gs = V.v2GroupElements(rows, by);
+      assert.equal(sum(gs, "count"), 5, by + ": every element is in exactly one group");
+      same(gs.flatMap((g) => g.ids).slice().sort(), ["EL01", "EL02", "EL03", "EL04", "EL05"], by + ": no id lost or doubled");
+      assert.equal(sum(gs, "conc"), 67); assert.equal(sum(gs, "reoKg"), 5600); assert.equal(sum(gs, "warnings"), 3); assert.equal(sum(gs, "reviewed"), 1);
+    }
+    same(V.v2GroupElements(rows, "type").map((g) => g.label), ["Foundations", "Ground Structure", "Vertical Structure"], "by type: the order the takeoff meets them");
+    same(V.v2GroupElements(rows, "type")[0].ids, ["EL01", "EL02"], "inside a group the takeoff's own order");
+    same(V.v2GroupElements(rows, "level").map((g) => g.label), ["L0", "L2", "L10"], "natural order");
+    same(V.v2GroupElements(rows, "pour").map((g) => g.label), ["P1", "P2", "P10", "(no pour)"]);
+    same(V.v2GroupElements(rows, "zone").map((g) => g.label), ["North", "(no zone)"]);
+    same(V.v2GroupElements(rows, "status").map((g) => g.label), ["Changed since review", "Imported — verify", "Draft", "Reviewed"]);
+    assert.equal(V.v2GroupElements(rows, "none").length, 1); assert.equal(V.v2GroupElements(rows, "none")[0].count, 5);
+    assert.equal(V.v2GroupElements(rows, "colour")[0].label, "Foundations", "an unknown grouping is by type");
+    same(V.v2GroupElements([], "type"), []); same(V.v2GroupElements(null, "none"), []);
+    assert.equal(V.v2GroupElements([{ id: "X", typeGroup: "" }], "type")[0].label, "(other)");
+    assertTrue(V.v2NaturalCompare("P2", "P10") < 0 && V.v2NaturalCompare("l1", "L1") === 0, "the natural comparison");
+    const p = V.v2ReviewProgress(rows);
+    assert.equal(p.total, 5); assert.equal(p.reviewed, 1); assert.equal(p.stale, 1); assert.equal(p.imported, 1); assert.equal(p.draft, 2); assert.equal(p.warnings, 3); assert.equal(p.pct, 20);
+    assert.equal(p.complete, false, "an element changed since its review is NOT reviewed");
+    assert.equal(V.v2ReviewProgress(rows.map((r) => ({ ...r, status: "reviewed" }))).complete, true);
+    assert.equal(V.v2ReviewProgress([]).complete, false); assert.equal(V.v2ReviewProgress([]).pct, 0);
+  });
+
+  check("Estimates 2.0: the command box lists what the takeoff holds now, finds by every typed word, and the results tiles keep a fixed order", () => {
+    const ctx = { views: [{ page: "workspace", label: "Takeoff" }, { page: "register", label: "Register" }], elements: rows.map((r) => ({ id: r.id, label: r.label, type: r.type })),
+      addTypes: [{ id: "padfooting", label: "Pad Footing" }], canUndo: true, canRedo: false, layout: V.V2_LAYOUT_DEFAULTS, selectedId: "EL02" };
+    const cmds = V.v2Commands(ctx), ids = cmds.map((c) => c.id);
+    assertTrue(ids.includes("view:register") && ids.includes("el:EL03") && ids.includes("add:padfooting") && ids.includes("save") && ids.includes("undo"), "views, elements, add, save, undo");
+    assertTrue(!ids.includes("redo"), "Redo is offered only when there is something to redo");
+    assertTrue(ids.includes("review:selected") && ids.includes("register:selected") && ids.includes("layout:classic") && ids.includes("layout:blueprint") && ids.includes("panels:reset") && ids.includes("focus"), "selection, layout and panel commands");
+    assert.equal(new Set(ids).size, ids.length, "every command id is unique");
+    assertTrue(!V.v2Commands({}).some((c) => /:selected$/.test(c.id)), "with nothing selected there is no selected-element command");
+    assert.equal(cmds.find((c) => c.id === "panel:nav").title, "Hide the element navigator");
+    assert.equal(V.v2Commands({ layout: { navOpen: false, dockOpen: true } }).find((c) => c.id === "panel:nav").title, "Show the element navigator");
+    assert.equal(V.v2Commands({ layout: { dockOpen: true } }).find((c) => c.id === "panel:dock").title, "Close the results panel");
+    assert.equal(V.v2Rank("register", cmds)[0].id, "view:register");
+    assert.equal(V.v2Rank("add pad", cmds)[0].id, "add:padfooting");
+    assert.equal(V.v2Rank("slab", cmds)[0].id, "el:EL03");
+    assert.equal(V.v2Rank("EL04", cmds)[0].id, "el:EL04", "an element is found by its id too");
+    assert.equal(V.v2Rank("classic layout", cmds)[0].id, "layout:classic", "every word must be found, in any order");
+    same(V.v2Rank("zzzz", cmds), []);
+    assert.equal(V.v2Rank("", cmds, 5).length, 5, "an empty box is the list as it stands, capped");
+    assertTrue(V.v2Rank("e", cmds, 3).length === 3 && V.v2Rank("e", cmds).length <= 12, "never more than the limit");
+    const t = V.v2StatTiles({ concrete: 67, reoKg: 5600, formM2: 150, formLm: 0, exc: 12, spoil: 0, meshSheets: 22, blind: 0, vap: 0 });
+    same(t.map((x) => x.key), ["concrete", "steel", "form", "exc", "mesh"], "a fixed order; a figure of nothing is left out");
+    assert.equal(t[1].value, 5.6); assert.equal(t[1].unit, "t");
+    same(V.v2StatTiles({}).map((x) => x.key), ["concrete", "steel", "form", "exc"], "an empty takeoff still shows its four tiles, at zero");
+  });
+
+  check("Estimates 2.0: the wiring — off unless switched on, one guarded hook, nothing saved into a takeoff, every style scoped to the workspace, three files the build inlines", () => {
+    const est = fs.readFileSync(new URL("../portal/estimates-app.html", import.meta.url), "utf8");
+    const shell = fs.readFileSync(new URL("../portal/portal-shell.html", import.meta.url), "utf8");
+    const asm = fs.readFileSync(new URL("./assemble-portal.mjs", import.meta.url), "utf8");
+    // the three tags, in the order that makes them work
+    const iCss = est.indexOf('<link rel="stylesheet" href="estimates-v2.css">'), iPure = est.indexOf('<script src="estimates-v2.js"></script>'), iUi = est.indexOf('<script src="estimates-v2-ui.js"></script>');
+    assertTrue(iCss > 0 && iPure > 0 && iUi > 0, "the page loads the three Estimates 2.0 files");
+    assertTrue(iCss > est.indexOf("</style>"), "the skin comes after the page's own styles (it re-tokens the blueprint rules)");
+    assertTrue(iPure < est.indexOf("const ESTIMATES_BUILD"), "the pure logic loads before the page's script");
+    assertTrue(iUi > est.lastIndexOf("setInterval(syncFromCloud"), "the screen half loads after the page's script (it reads the page's globals)");
+    assertTrue(/const v2Tag = /.test(asm) && /const v2UiTag = /.test(asm) && /const v2CssTag = /.test(asm) && /must load AFTER the Estimates page's own script/.test(asm), "the build inlines all three and checks the order");
+    // one hook, guarded
+    const hook = /function v2Hook\(name, a, b\)\{\n  try\{ const v = window\.EST_V2; if\(v && v\.on && v\.hooks && typeof v\.hooks\[name\]==="function"\) v\.hooks\[name\]\(a, b\); \}\n  catch\(e\)\{[^\n]*\}\n\}/.exec(est);
+    assertTrue(hook, "v2Hook does nothing unless the workspace is on, and catches whatever a hook throws");
+    const calls = est.match(/v2Hook\("(\w+)"/g) || [];
+    assert.deepEqual(calls.map((c) => /"(\w+)"/.exec(c)[1]).sort(), ["computed", "inspector", "page", "results", "workspace", "workspace"], "the six places the page tells the workspace something happened");
+    let n = 0; const fakeWin = { EST_V2: { on: false, hooks: { results() { n++; } } } }, box = { window: fakeWin, console: { warn() { n += 100; } } };
+    runInNewContext(hook[0] + '\nv2Hook("results");', box); assert.equal(n, 0, "off: the hook is not called");
+    fakeWin.EST_V2.on = true; runInNewContext(hook[0] + '\nv2Hook("results"); v2Hook("nothing");', box); assert.equal(n, 1, "on: called once; an unknown hook is nothing");
+    fakeWin.EST_V2.hooks.results = () => { throw new Error("boom"); }; runInNewContext(hook[0] + '\nv2Hook("results");', box); assert.equal(n, 101, "a hook that throws is caught and logged, never thrown into the calculator");
+    // a takeoff's saved shape is what it was
+    assertTrue(est.includes("function estimateStateSnapshot(){\n  return { schemaVersion: ESTIMATE_SCHEMA_VERSION, project: PROJECT, selectedTypes: SELECTED_TYPES, instances: INSTANCES, idCounter: ID_COUNTER };\n}"), "estimateStateSnapshot is unchanged — no layout field in a takeoff");
+    // the screen half: off by default, measures nothing, saves nothing of its own into a takeoff
+    assert.doesNotThrow(() => runInNewContext("(function(){" + v2Ui + "\n})", {}), "estimates-v2-ui.js parses (wrapped, never run)");
+    assertTrue(/if \(portalPref\(V2_PREF\) === true\) enable\(\);/.test(v2Ui), "the workspace starts only when the preference is exactly true");
+    assertTrue(!/saveEstimateState|pushTakeoffToCloud|kvPush|kvPatch|keepEstimateVersion|estimateStateSnapshot|computeInstance\(/.test(v2Ui), "the screen half never saves, pushes, snapshots or computes a takeoff itself");
+    const sets = v2Ui.match(/localStorage\.setItem\(([^,]+),/g) || [];
+    assert.deepEqual(sets, ["localStorage.setItem(V2_LAYOUT_KEY,"], "the only thing it stores is this browser's panel layout");
+    for (const fn of ["allLines()", "steelKg(", "formworkTotals(", "excavationSpoilTotals(", "blindingVapourTotals(", "summarizeReinforcement(", "summarizeByMaterial(", "bpTotalsOf(", "elementStatus(", "publishBlockers()"]) assertTrue(v2Ui.includes(fn), "figures come from the page's own " + fn);
+    assertTrue(/markReviewed\(inst\)/.test(v2Ui) && /assemblyUndecided\(inst\)\.length/.test(v2Ui) && /setTag\(inst, k, e\.target\.value\)/.test(v2Ui), "a review mark and a tag go through the cards' own functions (and the undecided-assembly rule)");
+    assertTrue(/restoreBar\(\);/.test(v2Ui) && /delete b\.dataset\.ui/.test(v2Ui) && /\["v2Dock", "v2HNav", "v2HInsp", "v2Scrim"\]\.forEach/.test(v2Ui), "switching off puts the header back and removes every element the workspace added");
+    assertTrue(/Drawings <i>phase 3<\/i>/.test(v2Ui) && /is not built yet/.test(v2Ui), "drawing takeoff is shown as phase 3 and said to be not built");
+    // every style rule is scoped to the workspace
+    const css = v2Css.replace(/\/\*[\s\S]*?\*\//g, "");
+    const unscoped = [];
+    for (const m of css.matchAll(/([^{}]+)\{/g)) {
+      const pre = m[1].trim(); if (!pre || pre.startsWith("@") || /^(from|to|\d+%)$/.test(pre)) continue;
+      pre.split(",").map((x) => x.trim()).filter(Boolean).forEach((sel) => { if (!/\[data-ui="v2"\]|\.v2-|#v2/.test(sel)) unscoped.push(sel); });
+    }
+    assert.deepEqual(unscoped, [], "every selector in estimates-v2.css is under body[data-ui=\"v2\"] or is a .v2- / #v2 element that only exists while the workspace is on");
+    assertTrue(/@media \(prefers-reduced-motion: reduce\)\{[^}]*animation:none !important;transition:none !important;/.test(css), "reduced motion switches every animation and transition off");
+    // the portal: the Settings switch (default off) and full screen allowed for the frame
+    assertTrue(shell.includes("['settings-est-v2','estUiV2',false]") && /id="settings-est-v2"/.test(shell), "Settings carries the switch, off by default");
+    assertTrue(/id="app-frame"[^>]*allowfullscreen/.test(shell), "the app frame may go full screen (focus mode)");
+  });
+}
+
 if (process.exitCode) {
   console.error("\nSome checks FAILED — see above.");
 } else {

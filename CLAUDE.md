@@ -4849,6 +4849,60 @@ open (it is), blueprint restores the stored classic fold as
 (falls back to `CARD_TAB_MEMORY`) and re-arms the blueprint sticky
 observer. `test-card-rerender-fold.mjs` proves both layouts.
 
+## Estimates 2.0 workspace (a THIRD layout — opt-in, on `feature/estimates-v2`, not merged)
+
+Boma, 10 Dec 2026, with the "Gradcon Estimates 2.0" brief (phase 2: "Modern application shell. Resizable workspace
+panels. Project navigator. Command toolbar. Interactive inspector. Theme and animation improvements"): "lets start
+phase 2 and make sure it will be easy to revert to the last backup incase we break something". The record of what is
+built and what is not is `docs/ESTIMATES_2.md` — keep it truthful with each increment. Rules:
+
+1. **It is a third layout over the blueprint layout's machinery, and the other two stay.** `body[data-ui="v2"]` is set
+   BESIDE `body[data-shell="blueprint"]`: `SHELL_MODE` stays "classic" | "blueprint" (every existing branch reads it as
+   before), the one-card workspace, the navigator and the inspector are the blueprint's own, and the workspace dresses
+   them. Off unless the portal preference **`estUiV2`** is exactly `true` (Settings → "Estimates 2.0 workspace
+   (preview)", `settings-est-v2`, `BOOL_FIELDS` default false; or the header's **✦ Estimates 2.0** button `v2-enter`).
+   `EST_V2.setLayout("classic" | "blueprint" | "v2")` is the ONE switch (the bar's **Layout ▾** menu, `v2-layout-*`):
+   leaving v2 restores the header exactly and returns to the layout `estBlueprintShell` names.
+2. **Three files hold all of it** — `portal/estimates-v2.js` (PURE: `v2NormalizeLayout`, `v2Resize`,
+   `v2GroupElements`, `v2ReviewProgress`, `v2Commands`, `v2Rank`, `v2StatTiles`; run in Node by `verify.mjs`),
+   `portal/estimates-v2-ui.js` (the screen half; loads AFTER the page's own script and reads its globals) and
+   `portal/estimates-v2.css` (after the page's styles). The assembler inlines the three (asserted, with the order).
+   **Every CSS selector is under `body[data-ui="v2"]` or is a `.v2-` / `#v2` element that only exists while the
+   workspace is on** (verify walks the file), so the file changes nothing when it is off.
+3. **The page talks to it through ONE guarded call**: `v2Hook(name, a, b)` in `estimates-app.html` — a no-op unless
+   `EST_V2.on`, wrapped in try / catch so a fault in the workspace can never stop a calculator, a save or a render.
+   Six sites: `renderBlueprintWorkspace` (both exits, "workspace"), `renderBlueprintInspector` ("inspector"),
+   `refreshCardResults` ("results"), `computeAllAndRefresh` ("computed"), the NAV click ("page"). **A new place the
+   workspace must hear about is a new `v2Hook` call, never a `SHELL_MODE` branch and never a patched function.**
+4. **It measures nothing.** Every figure is read through the page's own functions — `allLines`, `steelKg`,
+   `formworkTotals`, `excavationSpoilTotals`, `blindingVapourTotals`, `summarizeReinforcement`, `summarizeByMaterial`,
+   `bpTotalsOf`, `elementStatus`, `publishBlockers` — the figures the register shows (the browser test compares them
+   before and after an edit). The screen half never calls `computeInstance`, `saveEstimateState`,
+   `pushTakeoffToCloud` or `estimateStateSnapshot` (verify pins it).
+5. **It saves nothing into a takeoff.** `estimateStateSnapshot` is unchanged (pinned). Panel widths, the dock height,
+   what is open, the navigator's grouping and its folded groups live in this browser alone:
+   `localStorage["gradcon-est-v2-layout"]`, always read through `v2NormalizeLayout` (limits, the calculator's 640 px
+   minimum, rubbish = the defaults). The only takeoff changes it can make are the ones the cards already make — a
+   review mark (`markReviewed` / `clearReview`, refused while assembly items are undecided), a tag (`setTag`),
+   duplicate, add — through the same functions, followed by the ordinary `computeAllAndRefresh`.
+6. **What it adds on screen**: the command bar (`v2-bar` / `v2-toolbar`: the existing header controls MOVED into two
+   rows and put back on leaving — plus `v2-command`, `v2-review`, `v2-publish`, the panel toggles, `v2-focus`,
+   `v2-layout`); the navigator's group-by select (`v2-group-by`), group headers (`v2-group`) and status dots, laid over
+   the blueprint rows by MOVING the row nodes (their listeners stay); the inspector's action bar and tag boxes
+   (`v2-insp-bar`, `v2-insp-tags`); two dividers (`v2-handle-nav` / `-insp`) and the results dock (`v2-dock`: tiles,
+   tabs Lines / Warnings / Totals / Review, `v2-dock-grip`); the palette (`v2-palette`, Ctrl K); focus mode; drawers
+   under 1100 px. "Drawings — phase 3" is shown greyed and says it is not built — never present a later phase as
+   working.
+7. **Going back**: the Layout menu (the look); `git revert` of the phase's commit or the checkpoint branch
+   `backup/2026-12-10-estimates-v2-phase1` (the code); `backup/2026-12-10-pre-signin` (the live site before
+   10 Dec 2026); the data snapshot `backup_20261210` is never restored on its own and nothing here needs it.
+`verify.mjs` covers the layout limits, the grouping, the review progress, the commands and ranking, the tiles and the
+wiring (tags and order, the hook's three behaviours run for real, the scoped CSS, the unchanged snapshot, the Settings
+default); `test-est-v2.mjs` proves it on a synthetic takeoff with a mocked store (71 checks: off by default, on, the
+bar, groups, inspector, review, tags, live tiles, the dock's four tabs, resize / hide / reload, the palette, focus
+mode, a deliberate fault, 2560 / 1366 / 1024 px, reduced motion, and back to classic with the header and the takeoff
+exactly as they were).
+
 ## Estimates cloud sync (read before touching saveEstimateState, syncFromCloud or kvPush)
 
 Three rules, each learned from a real loss (18 Beach Road, 8 Sep 2026: a

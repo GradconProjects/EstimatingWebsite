@@ -183,6 +183,23 @@ let estimatesHtml = fs.readFileSync(estimatesPath, "utf8");
   if (!basisTag.test(estimatesHtml)) throw new Error("estimates-app.html no longer loads estimates-basis.js — inline step out of date");
   const basisSrc = fs.readFileSync(path.join(root, "portal", "estimates-basis.js"), "utf8").replace(/<\/script/gi, "<\\/script");
   estimatesHtml = estimatesHtml.replace(basisTag, () => `<script>${basisSrc}</script>`);
+  // Estimates 2.0 workspace (phase 2): three files of its own — the pure logic
+  // (estimates-v2.js, run in Node by verify.mjs), the screen half
+  // (estimates-v2-ui.js, AFTER the page's own script: it reads the page's
+  // globals) and the skin (estimates-v2.css, AFTER the page's styles: it
+  // re-tokens the blueprint rules). Opt-in at run time (preference estUiV2);
+  // removing the three tags and files removes the workspace.
+  const v2Tag = /<script src="estimates-v2\.js"><\/script>/;
+  const v2UiTag = /<script src="estimates-v2-ui\.js"><\/script>/;
+  const v2CssTag = /<link rel="stylesheet" href="estimates-v2\.css">/;
+  if (!v2Tag.test(estimatesHtml) || !v2UiTag.test(estimatesHtml) || !v2CssTag.test(estimatesHtml)) throw new Error("estimates-app.html no longer loads the three Estimates 2.0 files — inline step out of date");
+  if (estimatesHtml.search(v2UiTag) < estimatesHtml.lastIndexOf("setInterval(syncFromCloud")) throw new Error("estimates-v2-ui.js must load AFTER the Estimates page's own script");
+  const v2Src = fs.readFileSync(path.join(root, "portal", "estimates-v2.js"), "utf8").replace(/<\/script/gi, "<\\/script");
+  const v2UiSrc = fs.readFileSync(path.join(root, "portal", "estimates-v2-ui.js"), "utf8").replace(/<\/script/gi, "<\\/script");
+  const v2Css = fs.readFileSync(path.join(root, "portal", "estimates-v2.css"), "utf8").replace(/<\/style/gi, "<\\/style");
+  estimatesHtml = estimatesHtml.replace(v2Tag, () => `<script>${v2Src}</script>`);
+  estimatesHtml = estimatesHtml.replace(v2UiTag, () => `<script data-estimates-v2>${v2UiSrc}</script>`);
+  estimatesHtml = estimatesHtml.replace(v2CssTag, () => `<style data-estimates-v2>${v2Css}</style>`);
   estimatesHtml = estimatesHtml.replaceAll("__BUILD_STAMP__", buildStamp() + (process.env.PORTAL_STAMP_SUFFIX || ""));
   // 3D viewer bundle: the hosted portal fetches /assets/estimates-3d.js on
   // demand (nothing embedded, the page stays small); a standalone copy has

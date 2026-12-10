@@ -5,6 +5,9 @@ on the existing calculators, in seven phases. This file is the running record: w
 tested, what is not, and the rules the work is held to. It is updated with each increment; nothing in
 it is claimed that a test did not show.
 
+**State on 10 Dec 2026: phases 1 and 2 are built and tested on the branch. Nothing is merged; the live
+site is unchanged by either.**
+
 ## The rules this work is held to
 
 - **Branch `feature/estimates-v2`.** Nothing here is merged into `main` or deployed until Boma says so.
@@ -47,14 +50,75 @@ it is claimed that a test did not show.
   last-save-wins between two browsers. That needs a revision check on the row and is not done.
 - IndexedDB, a durable pending-save queue and offline recovery (brief 18) are not built.
 
-## Phases 2–7 — NOT built
+## Phase 2 — the Estimates 2.0 workspace (BUILT, tested, not merged)
+
+A THIRD layout for Estimates, beside the classic and blueprint layouts, which both stay exactly as they
+were. It is **off unless switched on** (Settings → "Estimates 2.0 workspace (preview)", or the
+**✦ Estimates 2.0** button in the Estimates header) and its **Layout** menu switches back at any time.
+It is the same takeoff, the same calculators and the same register: the workspace measures nothing and
+saves nothing into a takeoff. Only the layout — and, per browser, the panel sizes — changes.
+
+| Item (brief section) | What it is | Proof |
+|---|---|---|
+| Application shell (4, 5) | A two-row command bar in Gradcon charcoal and lime: project switcher, job number and revision, a search-and-command box, save status, review progress, Save, Publish; then the six views (the same tabs), Undo / Redo, Scope finder, Assumptions, Help, panel toggles, focus mode and the Layout menu. | browser test: the bar, the six views, the colours |
+| Navigator (4) | The element list grouped by element type, level, zone, pour or review status, each group with its count, its own concrete and steel subtotal, warnings and reviewed count; groups fold; a status dot per element; the search and multi-select of the blueprint layout unchanged. | verify (grouping adds up, natural order) · browser test |
+| Inspector (4) | Status chip, Mark reviewed / Clear review, the element's level / zone / pour tags typed in place, "Lines" (the register filtered to this element), Duplicate — above the drawing, totals, warnings and calculation trace it already had. Every action goes through the cards' own functions. | browser test |
+| Live results (4) | A strip along the bottom: concrete, reinforcement, formwork (m² and lm apart), excavation, spoil, mesh sheets, blinding, vapour barrier, elements, lines, warnings — the register's own figures, moving as you type. It opens into four tabs: the selected element's lines (click one to open the section that owns it), every unresolved warning (click to jump), totals by material, and the review list with what a publish still needs. | browser test: tiles equal the register functions before and after an edit |
+| Resizable panels (4) | Drag the dividers; double-click resets; each panel hides (buttons, Alt [ · Alt ] · Alt \\); the calculator always keeps at least 640 px. Sizes are remembered in this browser only (`gradcon-est-v2-layout`). | verify (limits) · browser test (drag, hide, reload) |
+| Command palette (5) | Ctrl K (⌘K): go to a view, jump to an element by name or id, add an element, save, undo, group the navigator, open a panel, switch layout. | verify (ranking) · browser test |
+| Focus mode (4) | The calculator alone; full screen where the browser allows it (the portal frame now does). Esc leaves. | browser test |
+| Screens (5) | Ultrawide: the calculator takes the room. 1366 laptop: the panels give way. Tablet (≤ 1100 px): the side panels become drawers. | browser test at 2560, 1366 and 1024 px |
+| Motion (5) | Short transitions only (120–250 ms); none at all when the device asks for reduced motion. | browser test |
+| Honest placeholders | "Drawings — phase 3" is shown in the view bar, greyed, and says it is not built. | verify · browser test |
+
+**How it is put together (and why it is easy to take out)**
+
+- Three new files hold all of it: `portal/estimates-v2.js` (pure logic, run in Node by `npm run verify`),
+  `portal/estimates-v2-ui.js` (the screen half) and `portal/estimates-v2.css` (the skin — every rule
+  scoped under `body[data-ui="v2"]`).
+- The existing Estimates page gained three tags and ONE guarded call, `v2Hook(…)`, at six places. With
+  the workspace off the call does nothing; with it on, a fault inside the workspace is caught and
+  logged and can never stop a calculator, a save or a render (the browser test throws one on purpose).
+- The portal gained the Settings switch and permission for the app frame to go full screen.
+- A takeoff's saved shape is untouched (`estimateStateSnapshot` is pinned by verify).
+
+**Tested**: `npm run verify` green (4 new checks); `test-est-v2.mjs` — 71 checks on a made-up takeoff with a
+mocked store (no live data); and five existing browser tests re-run on the same build with nothing
+changed (typing and sync 13, register 15, assumptions 35, full browser storage 16, re-publish 32).
+
+**Known limits of phase 2, said plainly**
+
+- It dresses the blueprint layout's one-element-at-a-time workspace. The other five views (Project,
+  Elements, Register, Publish & Export, Orders) are the same pages in the new skin, not redesigned.
+- No drawing view, no split view of drawing and calculator, no 3D beyond the pad footing — those are
+  phases 3 and 5.
+- No dark theme.
+- "Grady's mate" and the Gradcon AI button float over the portal; the results strip keeps clear of the
+  AI button, but the mate can still sit over the bottom-left corner until he is dragged or closed.
+- Not tried on a real tablet or with a touch screen — only at tablet width in a desktop browser.
+- Keyboard: Ctrl K works once Estimates has the keyboard (the workspace takes it on opening; a click
+  in the portal's own bar hands it back to the portal).
+
+## How to go back (any time, in order of how far)
+
+1. **Just the look** — in Estimates: **Layout ▾ → Classic** (or Blueprint). Or Settings → untick
+   "Estimates 2.0 workspace (preview)". Nothing else is needed; no data is involved.
+2. **Take phase 2 out of the code** — it is one commit on `feature/estimates-v2`. `git revert` that
+   commit, or reset the branch to the checkpoint **`backup/2026-12-10-estimates-v2-phase1`** (phase 1
+   as tested, commit `8bbf611`). The live site is not involved: it builds `main`, which has none of this.
+3. **The live site as it was before any of today's work** — branch **`backup/2026-12-10-pre-signin`**
+   (commit `df81a26`).
+4. **The data** — nothing in phases 1–2 changes stored data, so there is nothing to restore. If it were
+   ever needed: the snapshot of 10 Dec 2026 is in the database under `backup_20261210` and in the file
+   handed to Boma that day. It is never restored automatically.
+
+## Phases 3–7 — NOT built
 
 Nothing below exists yet. Each is a substantial piece of work and will be done as its own tested
 increment on this branch.
 
 | Phase | Scope | Main dependencies already in the app |
 |---|---|---|
-| 2 — workspace | The five-area Estimates 2.0 shell behind a layout switch (command bar, navigator, central views, inspector, results), resizable panels, command palette. | The blueprint layout (`renderBlueprintWorkspace`), navigator, inspector, undo, tags, register filters. |
 | 3 — drawing takeoff | PDF viewer (pdf.js is already a dependency), drawing files in the file store (never in the takeoff row), per-page and per-viewport calibration, length / polyline / area / rectangle / circle / count / cut-out tools, snapping, edit handles. | `markupStore.js` (files in the bucket), the sketch pad's stroke → polygon reader, `shapeArea` / `shapeBounds`. |
 | 4 — structural integration | A measurement feeds a calculator field through one mapping layer (slab area and perimeter, footing and beam runs, counts for pads / piles / columns, wall lengths and faces), re-entrant corner candidates from a traced polygon, register rows that jump to their measurement. | Every calculator's manual-area / run / count inputs; `reentrantSection`; `openingsTotals`; the register's `openLineSource`. |
 | 5 — 3D | The pad-footing viewer extended across the library; isolate, explode, clip. | `buildElementScene`, `portal/estimates-3d`. |

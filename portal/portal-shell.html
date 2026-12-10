@@ -1066,6 +1066,7 @@
       </div>
       <div class="field"><label class="settings-check"><input type="checkbox" id="settings-autopublish" checked> Auto-publish Estimates quantities to Cost Planner</label></div>
       <div class="field"><label class="settings-check"><input type="checkbox" id="settings-est-blueprint"> Estimates: new blueprint layout (preview)</label><div class="hint">Element navigator, one element at a time, drawing and totals beside it. Off = the classic stacked layout. Switch back any time here or with the ⇄ button in Estimates; the takeoff itself is identical either way.</div></div>
+      <div class="field"><label class="settings-check"><input type="checkbox" id="settings-est-v2" data-testid="settings-est-v2"> Estimates 2.0 workspace (preview)</label><div class="hint">A command bar, a grouped element navigator, resizable panels, live results along the bottom and a search-and-command box (Ctrl K). Off unless you switch it on here or with the ✦ Estimates 2.0 button in Estimates. Only the layout changes: the takeoff, its quantities and its saved copies are identical, and its Layout menu switches back to the classic or blueprint layout at any time.</div></div>
       <div class="field">
         <label for="settings-est-startpage">Estimates opens on</label>
         <select id="settings-est-startpage">
@@ -1235,7 +1236,7 @@
     </button>
   </div>
   <div class="app-frame-wrap">
-    <iframe class="app-frame" id="app-frame" title="embedded app"></iframe>
+    <iframe class="app-frame" id="app-frame" title="embedded app" allow="fullscreen" allowfullscreen></iframe>
   </div>
 </div>
 
@@ -1759,6 +1760,7 @@
     ['settings-download-on-save','quotesDownloadOnSave',false],
     ['settings-autopublish','estAutoPublish',true],
     ['settings-est-blueprint','estBlueprintShell',false],
+    ['settings-est-v2','estUiV2',false],
     ['settings-mate','mateOn',true]
   ];
   // Elements always start rolled up now, in Quotes and in Estimates. The two

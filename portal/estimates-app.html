@@ -624,6 +624,7 @@ table.results.hide-col-1 th:nth-child(1),table.results.hide-col-1 td:nth-child(1
 table.results th:nth-child(3),table.results td:nth-child(3){position:sticky;left:0;background:var(--panel);z-index:1;}
 .reg-totals-label{flex-basis:100%;font-size:10.5px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-top:6px;}
 </style>
+<link rel="stylesheet" href="estimates-v2.css">
 </head>
 <body>
 <header class="app">
@@ -936,6 +937,7 @@ table.results th:nth-child(3),table.results td:nth-child(3){position:sticky;left
 <script src="estimates-orders.js"></script>
 <script src="estimates-scope.js"></script>
 <script src="estimates-basis.js"></script>
+<script src="estimates-v2.js"></script>
 <script>
 const ESTIMATES_BUILD = "__BUILD_STAMP__"; // replaced by scripts/assemble-portal.mjs
 /* ============================= STATE ============================= */
@@ -1324,6 +1326,15 @@ const SHELL_LABELS = {
 };
 let SHELL_MODE = "classic";
 let BP_SELECTED_ID = null;
+/* Estimates 2.0 workspace (portal/estimates-v2-ui.js, phase 2): a third, opt-in
+   layout dressed over the blueprint one. The page tells it what just happened
+   through this ONE call. It is a no-op unless that workspace is switched on
+   (portal preference estUiV2), and it is wrapped so a fault inside the
+   workspace can never stop a calculator, a save or a render. */
+function v2Hook(name, a, b){
+  try{ const v = window.EST_V2; if(v && v.on && v.hooks && typeof v.hooks[name]==="function") v.hooks[name](a, b); }
+  catch(e){ try{ console.warn("[estimates 2.0] "+name+" hook failed", e); }catch(x){} }
+}
 /* Sticky header offsets are measured, never assumed: the app header wraps at
    narrow widths and the card head grows when its stats line or category
    wraps, and a fixed offset then lets header row 2 cover row 1. */
@@ -10229,6 +10240,7 @@ function renderBlueprintWorkspace(){
   if(!cur){
     host.innerHTML=`<div class="empty">No elements added yet. Go to <b>Elements</b>, tick what exists on this project, then add instances here.</div>`;
     insp.innerHTML = `<div class="bp-insp-head"><span>Inspector</span></div><p class="small">Select an element to see its drawing and totals here.</p>`;
+    v2Hook("workspace", null);
     return;
   }
   let wasCollapsed = cur._collapsed; cur._collapsed = false;   // the canvas card is never folded
@@ -10236,6 +10248,7 @@ function renderBlueprintWorkspace(){
   bpObserveSticky(host.querySelector('.card'));
   cur._collapsed = wasCollapsed;                                // the stored fold state is the classic layout's, leave it alone
   renderBlueprintInspector(cur);
+  v2Hook("workspace", cur);
 }
 function renderBlueprintInspector(inst){
   let insp=document.getElementById("bpInspector");
@@ -10260,6 +10273,7 @@ function renderBlueprintInspector(inst){
    <div class="bp-lines">${t.lines} quantity line${t.lines===1?'':'s'} in the register${t.warnings.length?` · ${t.warnings.length} unresolved warning${t.warnings.length>1?'s':''}`:''}</div>
    ${bpCalcTrace(inst)}`;
   insp.querySelectorAll('a[data-go]').forEach(a=>a.addEventListener('click',()=>{ let card=document.querySelector('#cardsHost .card'); if(card) bpGoSection(card,a.dataset.go); }));
+  v2Hook("inspector", inst);
 }
 function bpTabLabel(tab){ let t=TABS.find(x=>x[0]===tab); return t? t[1] : "Geometry"; }
 /** Plain-language calculation trace: every register line with its formula,
@@ -11601,6 +11615,7 @@ function refreshCardResults(card,inst){
     card.querySelectorAll('tr[data-asm-row]').forEach(tr=>{ const c=comps.find(x=>x.id===tr.dataset.asmRow); if(!c) return; const q=componentQty(inst,c); const cell=tr.children[4]; if(cell && q) cell.innerHTML=`<span class="q">${fmt(q.qty,2)} ${bpEsc(q.unit)}${q.kg?` · ${fmt(q.kg,1)} kg`:''}${q.manual?' <span class="manual-badge">✎ manual</span>':''}</span>`; });
   }
   if(SHELL_MODE==="blueprint" && inst.id===BP_SELECTED_ID){ renderBlueprintInspector(inst); bpRefreshNavRow(inst); }
+  v2Hook("results", inst);
   let {bars,mesh}=summarizeReinforcement(out.lines);
   let barKeys=Object.keys(bars).sort();
   let meshKeys=Object.keys(mesh).sort();
@@ -11672,6 +11687,7 @@ function computeAllAndRefresh(){
   // skipHistory: this fires on every edit — only DELIBERATE saves (💾 Save,
   // switching/creating takeoffs, imports) become save-history entries.
   saveEstimateState(true);
+  v2Hook("computed");
 }
 
 /* ============================= PROJECT GEOMETRY =============================
@@ -13117,6 +13133,7 @@ document.querySelectorAll('.tabs button').forEach(b=>b.addEventListener('click',
   if(b.dataset.page==="orderschedule") renderOrderSchedule();
   if(b.dataset.page==="library") renderLibrary();
   if(document.body.classList.contains("help-open")) toggleHelp(true); // the drawer follows the page
+  v2Hook("page", b.dataset.page);
 }));
 document.getElementById("shellToggle").addEventListener("click", ()=>applyShellMode(SHELL_MODE==="blueprint"?"classic":"blueprint", {persist:true}));
 // Phase 2 keyboard: Alt+↑/↓ previous/next element, Alt+1…9 section, Alt+N next incomplete, Esc closes the drawing/help.
@@ -13840,5 +13857,6 @@ window.addEventListener("focus", syncFromCloud);
 document.addEventListener("visibilitychange", ()=>{ if(!document.hidden) syncFromCloud(); });
 setInterval(syncFromCloud, 6000); // close to live without a WebSocket subscription
 </script>
+<script src="estimates-v2-ui.js"></script>
 </body>
 </html>
