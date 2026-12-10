@@ -16,6 +16,7 @@
 import * as Gm from "./_google.js";
 import { smsStatus, sendSmsByRole } from "./_sms.js";
 import { isCronCall } from "./tender-inbox.js";
+import { requireUser } from "./_auth.js";
 import {
   SURCHARGE_ROW_KEY, SURCHARGE_LIBRARY_KEY, SURCHARGE_FIELD, SURCHARGE_VALIDITY_NAME, SURCHARGE_QUERY, SURCHARGE_LOOKBACK_DAYS, SURCHARGE_MAX,
   isSurchargeNotice, readSurchargeNotice, decideSurcharge, applySurchargeToLibrary, surchargeRecordAfter, settleHeld,
@@ -198,11 +199,13 @@ export default async function handler(req, res) {
   if (req.method === "GET") {
     if (isCronCall(req)) { const out = await runSurcharge({ action: "check", by: "cron" }); res.status(out.status).json(out.body); return; }
     if (own !== true) { res.status(403).json({ error: "The portal only." }); return; }
+    if (!(await requireUser(req, res))) return;
     const out = await runSurcharge({ action: "status" });
     res.status(out.status).json(out.body); return;
   }
   if (req.method !== "POST") { res.status(405).json({ error: "GET or POST" }); return; }
   if (own !== true) { res.status(403).json({ error: "The portal only." }); return; }
+  if (!(await requireUser(req, res))) return;
   const body = req.body || {};
   const out = await runSurcharge({ action: body.action || "status", by: String(body.by || "manual").slice(0, 40), auto: body.auto === true, messageId: body.messageId, rate: body.rate });
   res.status(out.status).json(out.body);

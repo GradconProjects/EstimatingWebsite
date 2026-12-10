@@ -263,6 +263,9 @@
     "api/notify.js": {
       "maxDuration": 30
     },
+    "api/auth.js": {
+      "maxDuration": 30
+    },
     "api/surcharge.js": {
       "maxDuration": 60
     }

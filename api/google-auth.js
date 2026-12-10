@@ -11,6 +11,7 @@
  */
 import * as Gm from "./_google.js";
 
+import { requireUser } from "./_auth.js";
 function fromOwnOrigin(req) {
   const host = String(req.headers.host || "").toLowerCase();
   const from = String(req.headers.origin || req.headers.referer || "");
@@ -26,6 +27,8 @@ export default async function handler(req, res) {
   const action = url.searchParams.get("action");
   if (req.method === "GET" && action === "status") {
     res.setHeader("cache-control", "no-store");
+    if (!(await requireUser(req, res))) return;
+
     res.status(200).json(Gm.connectionStatus(await Gm.readConnection(), env));
     return;
   }
@@ -50,6 +53,7 @@ export default async function handler(req, res) {
   }
   if (req.method === "POST") {
     if (fromOwnOrigin(req) !== true) { res.status(403).json({ error: "The portal only." }); return; }
+    if (!(await requireUser(req, res))) return;
     const body = req.body || {};
     if (body.action === "disconnect") { await Gm.revoke(env); res.status(200).json({ ok: true, connected: false }); return; }
     res.status(400).json({ error: 'POST body must be {action: "disconnect"}' }); return;

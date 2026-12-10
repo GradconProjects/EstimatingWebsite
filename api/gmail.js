@@ -15,6 +15,7 @@
  */
 import * as Gm from "./_google.js";
 
+import { requireUser } from "./_auth.js";
 export const config = { maxDuration: 60 };
 const SUPABASE_URL = "https://xbmyhvrcuyapoarmchpv.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_Kr4dTFXhZsifAA28HmMAVQ_EDSR2DL0";
@@ -77,6 +78,7 @@ export async function runGmail(body, env = process.env, fetchImpl = fetch) {
 export default async function handler(req, res) {
   if (fromOwnOrigin(req) !== true) { res.status(403).json({ error: "The portal only." }); return; }
   if (req.method !== "POST") { res.status(405).json({ error: "POST only" }); return; }
+  if (!(await requireUser(req, res))) return;
   const out = await runGmail(req.body || {});
   res.setHeader("cache-control", "no-store");
   res.status(out.status).json(out.body);

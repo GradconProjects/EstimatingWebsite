@@ -6,6 +6,7 @@
  */
 import { fetchNews, NEWS_SOURCES } from "./_news.js";
 
+import { requireUser } from "./_auth.js";
 export const NEWS_TTL_MS = 30 * 60 * 1000;
 let cache = null; // {at, body}
 
@@ -19,6 +20,7 @@ function fromOwnOrigin(req) {
 export default async function handler(req, res) {
   if (req.method !== "GET") { res.status(405).json({ error: "GET only" }); return; }
   if (fromOwnOrigin(req) === false) { res.status(403).json({ error: "This endpoint serves the Gradcon portal only." }); return; }
+  if (!(await requireUser(req, res))) return;
   const fresh = cache && Date.now() - cache.at < NEWS_TTL_MS && !("refresh" in (req.query || {}));
   if (!fresh) {
     try {

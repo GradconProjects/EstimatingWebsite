@@ -10,6 +10,7 @@
  */
 import { smsStatus, sendSms, sendSmsByRole } from "./_sms.js";
 
+import { requireUser } from "./_auth.js";
 export const config = { maxDuration: 30 };
 
 function fromOwnOrigin(req) {
@@ -50,6 +51,7 @@ export default async function handler(req, res) {
   const own = fromOwnOrigin(req);
   if (own === false) { res.status(403).json({ error: "This endpoint serves the Gradcon portal only." }); return; }
   res.setHeader("cache-control", "no-store");
+  if (!(await requireUser(req, res))) return;
   if (req.method === "GET") { res.status(200).json({ sms: smsStatus() }); return; }
   if (req.method !== "POST") { res.status(405).json({ error: "GET or POST only" }); return; }
   if (own === null) { res.status(403).json({ error: "Texts are sent from the portal only." }); return; }

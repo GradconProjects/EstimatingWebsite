@@ -12,6 +12,7 @@
  */
 import { providerStatus, defaultProviderId, pingProvider } from "./_providers.js";
 
+import { requireUser } from "./_auth.js";
 function fromOwnOrigin(req) {
   const host = String(req.headers.host || "").toLowerCase();
   const from = String(req.headers.origin || req.headers.referer || "");
@@ -22,6 +23,7 @@ function fromOwnOrigin(req) {
 export default async function handler(req, res) {
   const own = fromOwnOrigin(req);
   if (own === false) { res.status(403).json({ error: "This endpoint serves the Gradcon portal only." }); return; }
+  if (!(await requireUser(req, res))) return;
   if (req.method === "GET") {
     res.setHeader("cache-control", "no-store");
     res.status(200).json({ providers: providerStatus(), defaultProvider: defaultProviderId() });

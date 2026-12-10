@@ -38,6 +38,7 @@ import { resolveProviderId, callText } from "./_providers.js";
 import { uid } from "../src/lib/costing.js";
 import { smsStatus, sendSmsByRole } from "./_sms.js";
 import { newProjectTexts, existingProjectTexts, newProjectSmsOn } from "../src/lib/newProjectSms.js";
+import { requireUser } from "./_auth.js";
 import {
   INBOX_ROW_KEY, MAX_ATTACHMENT_BYTES, MAIL_ATTACH_KINDS, attachExt,
   classifyMessage, candidateFromMessage, isColleagueForward, lookbackDaysOf, tenderQuoteFrom, findDuplicate, emptyRecord, scanQuery, applyScan, wasHandled,
@@ -285,11 +286,13 @@ export default async function handler(req, res) {
   if (req.method === "GET") {
     if (isCronCall(req)) { const out = await runTenderInbox({ action: "scan", by: "cron" }); res.status(out.status).json(out.body); return; }
     if (own !== true) { res.status(403).json({ error: "The portal only." }); return; }
+    if (!(await requireUser(req, res))) return;
     const out = await runTenderInbox({ action: "status" });
     res.status(out.status).json(out.body); return;
   }
   if (req.method !== "POST") { res.status(405).json({ error: "GET or POST" }); return; }
   if (own !== true) { res.status(403).json({ error: "The portal only." }); return; }
+  if (!(await requireUser(req, res))) return;
   const body = req.body || {};
   const out = await runTenderInbox({ action: body.action || "status", by: String(body.by || "manual").slice(0, 40), auto: body.auto === true, lookbackDays: body.lookbackDays });
   res.status(out.status).json(out.body);

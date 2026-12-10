@@ -7444,6 +7444,276 @@ check("Estimates saves with a full browser (Boma, 8 Dec 2026: \"Save failed — 
   });
 }
 
+/* ---------- Sign-in: device approval by an emailed code (stage 1 — the server functions) ---------- */
+{
+  const Au = await import("../api/_auth.js");
+  const AF = await import("../api/auth.js");
+  const SECRET = "sb_secret_test_key";
+  const fakeRes = () => { const r = { code: 0, body: null, headers: {}, status(c) { r.code = c; return r; }, json(b) { r.body = b; return r; }, send(b) { r.body = b; return r; }, setHeader(k, v) { r.headers[k] = v; }, end() { return r; } }; return r; };
+  const jsonRes = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+  const user = (email, marked = true) => ({ id: "u-" + email, email, app_metadata: marked ? { gradcon_portal: true } : { provider: "email" } });
+
+  check("Sign-in: three modes — off with no secret key, ready with it, on only when PORTAL_AUTH says so; the status never carries a key", () => {
+    assertTrue(Au.authMode({}) === "off" && Au.authMode({ SUPABASE_SECRET_KEY: SECRET }) === "ready" && Au.authMode({ SUPABASE_SERVICE_ROLE_KEY: "eyJx" }) === "ready");
+    assertTrue(Au.authMode({ SUPABASE_SECRET_KEY: SECRET, PORTAL_AUTH: "on" }) === "on" && Au.authMode({ PORTAL_AUTH: "off", SUPABASE_SECRET_KEY: SECRET }) === "ready" && Au.authMode({ PORTAL_AUTH: "ON" }) === "on");
+    const st = Au.authStatus({ SUPABASE_SECRET_KEY: SECRET, PORTAL_AUTH: "on", CRON_SECRET: "c" });
+    assertTrue(st.mode === "on" && st.enforce === true && st.canApprove === true && st.warning === "" && !JSON.stringify(st).includes(SECRET), JSON.stringify(st));
+    assertTrue(/CRON_SECRET is not set/.test(Au.authStatus({ SUPABASE_SECRET_KEY: SECRET }).warning), "an unset cron secret is said");
+    assertTrue(/no new device can be approved/.test(Au.authStatus({ PORTAL_AUTH: "on" }).warning) && Au.authStatus({}).missing[0] === "SUPABASE_SECRET_KEY" && Au.authStatus({}).warning === "");
+    assertTrue(Au.portalUsers({}).join() === "grady@gradcon.com.au,projects@gradcon.com.au" && Au.portalUsers({ PORTAL_USERS: " A@x.com ; b@y.com, a@x.com, nonsense" }).join() === "a@x.com,b@y.com");
+    assertTrue(Au.isPortalUser("Projects@Gradcon.com.au", {}) && !Au.isPortalUser("someone@gmail.com", {}));
+    // a new-style key goes on apikey only; a legacy JWT key on both
+    assertTrue(Au.secretHeaders(SECRET).apikey === SECRET && Au.secretHeaders(SECRET).Authorization === undefined && Au.secretHeaders("eyJabc").Authorization === "Bearer eyJabc");
+    assertTrue(Au.bearerOf({ headers: { authorization: "Bearer abc.def" } }) === "abc.def" && Au.bearerOf({ headers: {} }) === "" && Au.bearerOf({ headers: { authorization: "Basic x" } }) === "");
+    assertTrue(Au.maskEmail("projects@gradcon.com.au") === "pr••••••@gradcon.com.au");
+  });
+
+  await checkAsync("Sign-in: a session counts only when the service says it is live, the address is a portal account AND the account carries the portal's own marker", async () => {
+    Au.resetVerifyCache();
+    let asked = 0; let answer = jsonRes(200, user("grady@gradcon.com.au"));
+    const f = async (url, init) => { asked++; assertTrue(String(url).endsWith("/auth/v1/user") && init.headers.Authorization === "Bearer tok1" && init.headers.apikey === Au.SUPABASE_PUBLISHABLE_KEY, "the token is checked with the service, on the publishable key"); return answer; };
+    const env = { PORTAL_AUTH: "on" };
+    assertTrue((await Au.verifySession("", env, f)).status === 401 && asked === 0, "no token: refused without asking anyone");
+    const a = await Au.verifySession("tok1", env, f, 1000);
+    assertTrue(a.ok && a.email === "grady@gradcon.com.au" && asked === 1);
+    assertTrue((await Au.verifySession("tok1", env, f, 30000)).cached === true && asked === 1, "a checked token is trusted for a minute");
+    await Au.verifySession("tok1", env, f, 1000 + Au.VERIFY_CACHE_MS + 1); assertTrue(asked === 2, "and asked about again after it");
+    Au.resetVerifyCache();
+    answer = jsonRes(200, user("grady@gradcon.com.au", false));
+    const unmarked = await Au.verifySession("tok1", env, f);
+    assertTrue(!unmarked.ok && unmarked.status === 403 && /not issued by the portal/.test(unmarked.error), "an account somebody signed up themselves is never a portal account");
+    answer = jsonRes(200, user("stranger@gmail.com"));
+    assertTrue((await Au.verifySession("tok1", env, f)).status === 403, "another address is refused even when marked");
+    answer = jsonRes(401, { msg: "invalid JWT" });
+    const dead = await Au.verifySession("tok1", env, f); assertTrue(dead.status === 401 && dead.error === Au.NOT_APPROVED);
+    answer = jsonRes(503, {}); assertTrue((await Au.verifySession("tok1", env, f)).status === 503, "the service being down is not 'signed out'");
+    assertTrue((await Au.verifySession("tok1", env, async () => { throw new Error("offline"); })).status === 503);
+    // the gate: everyone passes until it is required; then only a session does
+    Au.resetVerifyCache();
+    const req = { headers: { authorization: "Bearer tok1" } };
+    let r = fakeRes(); assertTrue((await Au.requireUser({ headers: {} }, r, {}, f)).enforced === false && r.code === 0);
+    r = fakeRes(); assertTrue((await Au.requireUser({ headers: {} }, r, { SUPABASE_SECRET_KEY: SECRET }, f)).enforced === false && r.code === 0, "ready: nothing is refused yet");
+    r = fakeRes(); assertTrue((await Au.requireUser({ headers: {} }, r, env, f)) === null && r.code === 401 && r.body.needsSignIn === true && r.body.error === Au.NOT_APPROVED);
+    answer = jsonRes(200, user("projects@gradcon.com.au"));
+    r = fakeRes(); const who = await Au.requireUser(req, r, env, f); assertTrue(who && who.email === "projects@gradcon.com.au" && who.enforced === true && r.code === 0);
+  });
+
+  await checkAsync("Sign-in: once required, EVERY server function refuses a call that carries no approval — and the scheduled calls and Google's own callback are not behind it", async () => {
+    const apiDir = new URL("../api/", import.meta.url);
+    const files = fs.readdirSync(apiDir).filter((f) => /\.js$/.test(f) && !f.startsWith("_") && f !== "auth.js");
+    assertTrue(files.length === 11, "eleven functions besides the sign-in endpoint: " + files.join());
+    const calls = {
+      "ai-chat.js": [["POST", {}]], "ai-engine.js": [["POST", {}]], "ai-providers.js": [["GET"], ["POST", { action: "test" }]],
+      "drive.js": [["GET", null, "?action=status"], ["POST", { action: "list" }]], "gmail.js": [["POST", { action: "list" }]],
+      "google-auth.js": [["GET", null, "?action=status"], ["POST", { action: "disconnect" }]], "industry-news.js": [["GET"]],
+      "notify.js": [["GET"], ["POST", { action: "sms", text: "x" }]], "parse-assist.js": [["POST", { line: {}, candidates: [{}] }]],
+      "surcharge.js": [["GET"], ["POST", { action: "check" }]], "tender-inbox.js": [["GET"], ["POST", { action: "scan" }]],
+    };
+    const before = { a: process.env.PORTAL_AUTH, c: process.env.CRON_SECRET };
+    process.env.PORTAL_AUTH = "on"; delete process.env.CRON_SECRET;
+    try {
+      for (const f of files) {
+        assertTrue(!!calls[f], `${f} has no case here — a new function must be behind requireUser and listed`);
+        const src = fs.readFileSync(new URL(f, apiDir), "utf8");
+        assertTrue(/import \{ requireUser[^}]*\} from "\.\/_auth\.js";/.test(src), `${f} imports the gate`);
+        const handler = (await import(new URL(f, apiDir).href)).default;
+        for (const [method, body, qs] of calls[f]) {
+          const res = fakeRes();
+          await handler({ method, url: `/api/${f.replace(".js", "")}${qs || ""}`, headers: { host: "portal.test", origin: "https://portal.test" }, body: body || undefined, query: {} }, res);
+          assertTrue(res.code === 401 && res.body && res.body.needsSignIn === true, `${f} ${method} answered ${res.code} ${JSON.stringify(res.body).slice(0, 120)}`);
+        }
+      }
+      // a call from another site is still refused on its origin, before anything else
+      const pa = (await import(new URL("parse-assist.js", apiDir).href)).default; const r2 = fakeRes();
+      await pa({ method: "POST", url: "/api/parse-assist", headers: { host: "portal.test", origin: "https://evil.test" }, body: { line: {}, candidates: [{}] } }, r2);
+      assertTrue(r2.code === 403, "the function that answered anyone until 10 Dec 2026 now refuses another site");
+      const r3 = fakeRes(); await pa({ method: "POST", url: "/api/parse-assist", headers: { host: "portal.test" }, body: { line: {}, candidates: [{}] } }, r3);
+      assertTrue(r3.code === 403, "and a call with no origin at all");
+    } finally {
+      if (before.a === undefined) delete process.env.PORTAL_AUTH; else process.env.PORTAL_AUTH = before.a;
+      if (before.c !== undefined) process.env.CRON_SECRET = before.c;
+    }
+    for (const f of ["surcharge.js", "tender-inbox.js"]) {
+      const src = fs.readFileSync(new URL(f, apiDir), "utf8"); const h = src.slice(src.indexOf("export default async function handler"));
+      assertTrue(h.indexOf("isCronCall(req)") > 0 && h.indexOf("isCronCall(req)") < h.indexOf("requireUser(req, res)"), `${f}: the scheduled call is answered before the session check`);
+      assertTrue((h.match(/requireUser\(req, res\)/g) || []).length === 2, `${f}: the status read and the POST are both behind it`);
+    }
+    const ga = fs.readFileSync(new URL("google-auth.js", apiDir), "utf8");
+    const start = ga.slice(ga.indexOf('action === "start"'), ga.indexOf('url.searchParams.get("code")'));
+    const cb = ga.slice(ga.indexOf('url.searchParams.get("code")'), ga.indexOf('if (req.method === "POST")'));
+    assertTrue(!/requireUser/.test(start) && !/requireUser/.test(cb), "Google's consent redirect and its callback are navigations: they carry no token and are not behind the check");
+    assertTrue(Au.isPortalUser && fs.readdirSync(apiDir).filter((f) => /\.js$/.test(f) && !f.startsWith("_")).length === 12, "twelve functions — a Hobby deployment takes no more");
+  });
+
+  await checkAsync("Sign-in: a code is made for a portal account only, the account is made the portal's own first, the code is emailed — never returned — and the sends are throttled", async () => {
+    const mk = () => {
+      const st = { calls: [], users: {}, otp: 100000, row: null, mails: [], linkStatus: null };
+      st.fetch = async (url, init = {}) => {
+        const u = String(url); const body = init.body ? JSON.parse(init.body) : null;
+        st.calls.push({ u: u.replace(Au.SUPABASE_URL, ""), method: init.method || "GET", body, headers: init.headers || {} });
+        assertTrue(init.headers.apikey === SECRET && init.headers.Authorization === undefined, "every admin call carries the secret key on apikey only");
+        if (/\/rest\/v1\/estimator_kv\?key=eq\.gradcon-auth-codes/.test(u)) return jsonRes(200, st.row ? [{ value: st.row }] : []);
+        if (/\/rest\/v1\/estimator_kv$/.test(u)) { st.row = body.value; return jsonRes(201, {}); }
+        if (/\/admin\/generate_link$/.test(u)) {
+          if (st.linkStatus) { const s = st.linkStatus; st.linkStatus = null; return jsonRes(s, { msg: s === 401 ? "Invalid API key" : "User not found" }); }
+          assertTrue(body.type === "magiclink");
+          const usr = st.users[body.email] || (st.users[body.email] = user(body.email, false));
+          return jsonRes(200, { ...usr, email_otp: String(++st.otp), hashed_token: "h", action_link: "https://x/verify?token=h", verification_type: "magiclink" });
+        }
+        const put = /\/admin\/users\/([^/]+)$/.exec(u);
+        if (put && init.method === "PUT") { const usr = Object.values(st.users).find((x) => x.id === decodeURIComponent(put[1])); usr.app_metadata = { ...usr.app_metadata, ...body.app_metadata }; usr.password = body.password; usr.confirmed = body.email_confirm; return jsonRes(200, usr); }
+        if (/\/admin\/users$/.test(u) && init.method === "POST") { st.users[body.email] = { ...user(body.email, false), app_metadata: body.app_metadata }; return jsonRes(200, st.users[body.email]); }
+        return jsonRes(404, {});
+      };
+      st.deps = (now) => ({ sendMail: async (m) => { st.mails.push(m); }, randomHex: () => "r".repeat(64), now: () => now });
+      return st;
+    };
+    const env = { SUPABASE_SECRET_KEY: SECRET }; const T0 = Date.parse("2026-12-10T04:00:00Z");
+    let st = mk();
+    assertTrue((await Au.startApproval({ email: "stranger@gmail.com" }, env, st.fetch, st.deps(T0))).status === 403 && st.calls.length === 0, "another address: refused before anything is asked");
+    const noKey = await Au.startApproval({ email: "grady@gradcon.com.au" }, {}, st.fetch, st.deps(T0));
+    assertTrue(noKey.status === 503 && noKey.body.missing[0] === "SUPABASE_SECRET_KEY" && st.calls.length === 0);
+    // first ever code for the address: the account is created by the service, made ours, and a NEW code is what is mailed
+    const a = await Au.startApproval({ email: "Grady@Gradcon.com.au", device: "Chrome on Windows <script>" }, env, st.fetch, st.deps(T0));
+    assertTrue(a.status === 200 && a.body.ok === true && a.body.sentTo === "gr•••@gradcon.com.au" && !/\d{6}/.test(JSON.stringify(a.body)), "the reply says where it went and never carries the code: " + JSON.stringify(a.body));
+    const u1 = st.users["grady@gradcon.com.au"];
+    assertTrue(u1.app_metadata.gradcon_portal === true && u1.password === "r".repeat(64) && u1.confirmed === true, "the account carries the marker and a password nobody knows");
+    assertTrue(st.calls.filter((c) => /generate_link/.test(c.u)).length === 2 && st.mails.length === 1 && st.mails[0].to === "grady@gradcon.com.au", "one mail, to the account's own address");
+    assertTrue(st.mails[0].text.includes("100002") && !st.mails[0].text.includes("100001") && st.mails[0].subject.startsWith("100002 "), "the code mailed is the one made AFTER the account was made ours");
+    assertTrue(/Chrome on Windows script/.test(st.mails[0].text) && !/</.test(st.mails[0].text), "the device label is plain text");
+    assertTrue(st.row.sent["grady@gradcon.com.au"].length === 1);
+    // straight away again: throttled, nothing made, nothing mailed
+    const b = await Au.startApproval({ email: "grady@gradcon.com.au" }, env, st.fetch, st.deps(T0 + 5000));
+    assertTrue(b.status === 429 && b.body.waitSec === 25 && st.mails.length === 1 && st.calls.filter((c) => /generate_link/.test(c.u)).length === 2, JSON.stringify(b.body));
+    // later: the account is already ours — one call, no second preparation
+    const c = await Au.startApproval({ email: "grady@gradcon.com.au" }, env, st.fetch, st.deps(T0 + 60000));
+    assertTrue(c.status === 200 && st.calls.filter((x) => /generate_link/.test(x.u)).length === 3 && st.calls.filter((x) => x.method === "PUT").length === 1 && st.mails[1].text.includes("100003"));
+    // six an hour, and the other account has its own count
+    assertTrue(Au.codeThrottle([], T0).ok === true);
+    const six = Array.from({ length: 6 }, (_, i) => new Date(T0 - (50 - i) * 60000).toISOString());
+    const full = Au.codeThrottle(six, T0); assertTrue(!full.ok && /6 codes/.test(full.reason) && full.waitSec === 600, JSON.stringify(full));
+    assertTrue(Au.codeThrottle(six, T0 + 10.5 * 60000).ok === true && Au.codeThrottle(six, T0 + 10.5 * 60000).kept.length === 5, "the hour rolls");
+    assertTrue((await Au.startApproval({ email: "projects@gradcon.com.au" }, env, st.fetch, st.deps(T0 + 61000))).status === 200, "the other account is not held by this one's count");
+    // a service that will not make a link for an unknown address: the account is created, then asked again
+    st = mk(); st.linkStatus = 404;
+    const d = await Au.startApproval({ email: "projects@gradcon.com.au" }, env, st.fetch, st.deps(T0));
+    assertTrue(d.status === 200 && st.calls.some((x) => /\/admin\/users$/.test(x.u) && x.method === "POST" && x.body.app_metadata.gradcon_portal === true && x.body.email_confirm === true) && st.mails.length === 1);
+    // the mail cannot go: the reason comes back, and the send is not counted
+    st = mk(); const dn = st.deps(T0); dn.sendMail = async () => { throw Object.assign(new Error("The code could not be emailed: the projects@ mailbox is not connected for sending."), { status: 409, needsReconnect: true }); };
+    const e = await Au.startApproval({ email: "grady@gradcon.com.au" }, env, st.fetch, dn);
+    assertTrue(e.status === 409 && e.body.needsReconnect === true && /could not be emailed/.test(e.body.error) && st.row === null, JSON.stringify(e.body));
+    // a wrong key says so
+    st = mk(); st.linkStatus = 401;
+    const k = await Au.startApproval({ email: "grady@gradcon.com.au" }, env, st.fetch, st.deps(T0));
+    assertTrue(k.status === 503 && /SUPABASE_SECRET_KEY in Vercel is this project's secret key/.test(k.body.error) && st.mails.length === 0, JSON.stringify(k.body));
+    // the email itself
+    const m = Au.codeEmail("123456", {}); assertTrue(m.subject === "123456 is your Gradcon portal code" && /once per device/.test(m.text) && !/Requested from/.test(m.text) && !/https?:/.test(m.text), "the mail is the code and nothing to click");
+    // the endpoint: start goes through the mailbox connection; whoami answers for the caller's own session
+    Au.resetVerifyCache();
+    const w = await AF.runAuth({ action: "whoami" }, { headers: {} }, { PORTAL_AUTH: "on" }, async () => jsonRes(200, {}));
+    assertTrue(w.status === 401 && w.body.needsSignIn === true && (await AF.runAuth({ action: "nope" }, { headers: {} }, {}, st.fetch)).status === 400);
+    const src = fs.readFileSync(new URL("../api/auth.js", import.meta.url), "utf8");
+    assertTrue(/Gm\.hasSendScope\(conn\)/.test(src) && /Gm\.sendMessage\(\{ to, toName: "", fromName: "Gradcon portal"/.test(src) && /fromOwnOrigin\(req\) !== true/.test(src) && !/console\.log/.test(src));
+  });
+
+  await checkAsync("Sign-in: the browser's half — the token goes on this site's /api calls and nowhere else, one refresh at a time, and a withdrawn approval is forgotten and said", async () => {
+    const src = fs.readFileSync(new URL("../portal/auth-client.js", import.meta.url), "utf8");
+    const mkWin = () => {
+      const store = {}; const sent = []; const sb = []; const events = [];
+      const win = {
+        localStorage: { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; } },
+        location: { origin: "https://portal.test" }, navigator: {}, Headers, Request, CustomEvent: class { constructor(t) { this.type = t; } }, dispatchEvent: (e) => { events.push(e.type); },
+        api: (url, init) => new Response("{}", { status: 200 }), supa: () => new Response("{}", { status: 404 }),
+      };
+      win.fetch = async (input, init = {}) => {
+        const url = typeof input === "string" ? input : input.url;
+        const h = new Headers(init.headers || (typeof input === "object" ? input.headers : undefined));
+        if (/supabase\.co/.test(url)) { sb.push({ url, body: init.body ? JSON.parse(init.body) : null, auth: h.get("Authorization") || "", apikey: h.get("apikey") }); return win.supa(url, init); }
+        sent.push({ url, auth: h.get("Authorization") || "", ct: h.get("content-type") || "" }); return win.api(url, init);
+      };
+      runInNewContext(src, { window: win, Promise, Date, JSON, Math, String, Number }, { filename: "auth-client.js" });
+      return { win, store, sent, sb, events, A: win.gradconAuth };
+    };
+    const sess = (over = {}) => JSON.stringify({ "projects@gradcon.com.au": { access_token: "AT1", refresh_token: "RT1", expires_at: Math.round(Date.now() / 1000) + 3600, user: { id: "u1", email: "projects@gradcon.com.au" }, ...over } });
+    const signedIn = (t) => { t.store["gradcon-portal-session"] = JSON.stringify({ currentUser: "projects@gradcon.com.au" }); };
+    // no approval: calls go as they always did
+    let t = mkWin(); signedIn(t);
+    await t.win.fetch("/api/gmail", { method: "POST", body: "{}" });
+    assertTrue(t.sent[0].auth === "" && t.A.approved() === false && (await t.A.token()) === "");
+    // approved: the token rides on /api calls — relative and absolute — and never on another address
+    t = mkWin(); signedIn(t); t.store["gradcon-auth-sessions"] = sess();
+    await t.win.fetch("/api/gmail", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    await t.win.fetch("https://portal.test/api/drive");
+    await t.win.fetch("https://other.test/api/drive"); await t.win.fetch("https://portal.test/assets/x.js"); await t.win.fetch("https://xbmyhvrcuyapoarmchpv.supabase.co/rest/v1/estimator_kv");
+    assertTrue(t.sent[0].auth === "Bearer AT1" && t.sent[0].ct === "application/json" && t.sent[1].auth === "Bearer AT1", "the caller's own headers are kept");
+    assertTrue(t.sent[2].auth === "" && t.sent[3].auth === "" && t.sb[0].auth === "", "the token never leaves for another site, a static file or the database (stage 1 leaves data calls alone)");
+    await t.win.fetch("/api/x", { headers: { Authorization: "Bearer mine" } }); assertTrue(t.sent[4].auth === "Bearer mine", "a caller's own Authorization is not replaced");
+    assertTrue(t.sb.length === 1, "a live token is not refreshed");
+    // an expired token: three calls at once make ONE refresh, and all three go on the new token
+    t = mkWin(); signedIn(t); t.store["gradcon-auth-sessions"] = sess({ expires_at: Math.round(Date.now() / 1000) - 5 });
+    t.win.supa = (url) => new Response(JSON.stringify({ access_token: "AT2", refresh_token: "RT2", expires_in: 3600, user: { id: "u1" } }), { status: 200 });
+    await Promise.all([t.win.fetch("/api/a"), t.win.fetch("/api/b"), t.win.fetch("/api/c")]);
+    assertTrue(t.sb.length === 1 && /token\?grant_type=refresh_token$/.test(t.sb[0].url) && t.sb[0].body.refresh_token === "RT1" && t.sb[0].apikey && t.sent.every((c) => c.auth === "Bearer AT2"), JSON.stringify({ sb: t.sb.length, sent: t.sent }));
+    assertTrue(JSON.parse(t.store["gradcon-auth-sessions"])["projects@gradcon.com.au"].refresh_token === "RT2", "the new pair replaces the spent one");
+    // the service says the approval is gone: forgotten here, the call goes without a token
+    t = mkWin(); signedIn(t); t.store["gradcon-auth-sessions"] = sess({ expires_at: Math.round(Date.now() / 1000) - 5 });
+    t.win.supa = () => new Response(JSON.stringify({ msg: "Invalid Refresh Token" }), { status: 400 });
+    await t.win.fetch("/api/a");
+    assertTrue(t.sent[0].auth === "" && t.A.approved() === false);
+    // the service not answering is NOT "signed out": the approval is kept
+    t = mkWin(); signedIn(t); t.store["gradcon-auth-sessions"] = sess({ expires_at: Math.round(Date.now() / 1000) + 60 });
+    t.win.supa = () => { throw new Error("offline"); };
+    await t.win.fetch("/api/a");
+    assertTrue(t.sent[0].auth === "Bearer AT1" && t.A.approved() === true, "offline keeps the approval and the token it still holds");
+    // the server refuses as not approved: refreshed now and tried once more; still refused → the shell is told
+    t = mkWin(); signedIn(t); t.store["gradcon-auth-sessions"] = sess();
+    let n = 0; t.win.api = () => (++n === 1 ? new Response(JSON.stringify({ needsSignIn: true }), { status: 401 }) : new Response("{}", { status: 200 }));
+    t.win.supa = () => new Response(JSON.stringify({ access_token: "AT2", refresh_token: "RT2", expires_in: 3600 }), { status: 200 });
+    const again = await t.win.fetch("/api/a", { method: "POST", body: "{}" });
+    assertTrue(again.status === 200 && t.sent.length === 2 && t.sent[1].auth === "Bearer AT2" && t.events.length === 0, "one retry on a fresh token");
+    t = mkWin(); signedIn(t); t.store["gradcon-auth-sessions"] = sess();
+    t.win.api = () => new Response(JSON.stringify({ needsSignIn: true }), { status: 401 }); t.win.supa = () => new Response("{}", { status: 400 });
+    const lost = await t.win.fetch("/api/a");
+    assertTrue(lost.status === 401 && t.events[0] === "gradcon-auth-lost" && !!t.store["gradcon-auth-lost"] && t.A.approved() === false);
+    // somebody else's 401 (Gmail's) is passed through untouched
+    t = mkWin(); signedIn(t); t.store["gradcon-auth-sessions"] = sess();
+    t.win.api = () => new Response(JSON.stringify({ error: "Gmail 401" }), { status: 401 });
+    assertTrue((await t.win.fetch("/api/gmail")).status === 401 && t.events.length === 0 && t.sb.length === 0 && t.A.approved() === true);
+    // the code: kept on success, refused in plain words otherwise
+    t = mkWin();
+    t.win.supa = (url, init) => (JSON.parse(init.body).token === "123456" ? new Response(JSON.stringify({ access_token: "AT9", refresh_token: "RT9", expires_in: 3600, user: { id: "u9", email: "grady@gradcon.com.au" } }), { status: 200 }) : new Response(JSON.stringify({ msg: "Token has expired or is invalid" }), { status: 403 }));
+    const bad = await t.A.verifyCode("grady@gradcon.com.au", "000000"); assertTrue(!bad.ok && /not right, or it has expired/.test(bad.error) && !t.A.approved("grady@gradcon.com.au"));
+    assertTrue(!(await t.A.verifyCode("grady@gradcon.com.au", "12")).ok && t.sb.length === 1, "a short code is not even sent");
+    const good = await t.A.verifyCode("Grady@Gradcon.com.au", " 123 456 ");
+    assertTrue(good.ok && t.A.approved("grady@gradcon.com.au") && /\/auth\/v1\/verify$/.test(t.sb[1].url) && t.sb[1].body.type === "email" && t.sb[1].body.email === "grady@gradcon.com.au" && t.sb[1].body.token === "123456");
+    // signing the other devices out keeps this one; removing this one forgets it
+    t.win.supa = () => new Response(null, { status: 204 });
+    await t.A.signOut("grady@gradcon.com.au", "others"); assertTrue(/logout\?scope=others$/.test(t.sb[2].url) && t.sb[2].auth === "Bearer AT9" && t.A.approved("grady@gradcon.com.au"));
+    await t.A.signOut("grady@gradcon.com.au", "local"); assertTrue(/logout\?scope=local$/.test(t.sb[3].url) && !t.A.approved("grady@gradcon.com.au"));
+  });
+
+  check("Sign-in: the wiring — the client is the first script of every page, the shell asks the server which mode applies, and the shared default PIN opens nothing once approval is required", () => {
+    const asm = fs.readFileSync(new URL("./assemble-portal.mjs", import.meta.url), "utf8");
+    for (const page of ["quotesHtml", "estimatesHtml", "costPlannerHtml", "ratesLibraryHtml", "aiEngineHtml", "registerHtml", "shell"]) assertTrue(new RegExp(`${page} = withAuthClient\\(${page},`).test(asm), `${page} carries the sign-in client`);
+    assertTrue(/html\.search\(\/<script\[\\s>\]\/i\)/.test(asm) && /is not in the page exactly once/.test(asm) && /var SB_\$\{which\} = ""/.test(asm), "first script, exactly once, blanked in the offline copy");
+    assertTrue(asm.indexOf("shell = withAuthClient(shell") < asm.indexOf('.replace("__QUOTES_B64__", quotesB64)'), "the shell takes it before the app payloads go in");
+    const client = fs.readFileSync(new URL("../portal/auth-client.js", import.meta.url), "utf8");
+    assertTrue(client.includes(`var SB_URL = "${Au.SUPABASE_URL}"`) && client.includes(`var SB_KEY = "${Au.SUPABASE_PUBLISHABLE_KEY}"`) && !/sb_secret|service_role/.test(client), "the browser holds the publishable key only");
+    assertTrue(/locks\.request\(LOCK, fn\)/.test(client) && /if \(refreshing\[e\]\) return refreshing\[e\];/.test(client) && /j\.needsSignIn !== true/.test(client));
+    const shell = fs.readFileSync(new URL("../portal/portal-shell.html", import.meta.url), "utf8");
+    for (const id of ["approve-panel", "approve-code", "approve-pin-fields", "approve-submit", "approve-resend", "approve-back", "approve-skip", "approve-banner", "approve-banner-go", "login-forgot", "login-note", "settings-signin"]) assertTrue(shell.includes(`data-testid="${id}"`), `the shell has ${id}`);
+    assertTrue(/function pinFor\(email\)\{ var own = storedPins\(\)\[email\]; if\(own\) return String\(own\); return authMode\(\) === 'on' \? null : DEFAULT_PIN; \}/.test(shell), "no default PIN once sign-in is enforced");
+    assertTrue(!/pins\[/.test(shell) && !/loadPins|savePins/.test(shell), "the PIN is read through pinFor / setPin only");
+    assertTrue(/fetch\('\/api\/auth', \{ headers:\{ accept:'application\/json' \} \}\)/.test(shell) && /function mustApprove\(email\)\{ return authMode\(\) === 'on' && !deviceApproved\(email\); \}/.test(shell));
+    assertTrue(/if\(!st \|\| authMode\(\) === 'on'\) return;/.test(shell), "'Not now' does nothing once approval is required");
+    assertTrue(/window\.addEventListener\('gradcon-auth-lost', onAuthLost\)/.test(shell) && /e\.key === AUTH\.LOST_KEY/.test(shell) && /AUTH\.signOut\(currentUser, 'others'\)/.test(shell) && /AUTH\.signOut\(currentUser, 'local'\)/.test(shell));
+    assertTrue(!/Ask Grady or the office for the current PIN/.test(shell), "the sign-in screen no longer tells a newcomer to ask for the shared PIN");
+    const envEx = fs.readFileSync(new URL("../.env.example", import.meta.url), "utf8");
+    for (const v of ["SUPABASE_SECRET_KEY", "PORTAL_AUTH", "CRON_SECRET"]) assertTrue(envEx.includes(v), `.env.example documents ${v}`);
+    assertTrue(!/VITE_SUPABASE_SECRET|VITE_PORTAL_AUTH/.test(envEx), "never a VITE_ spelling of a server secret");
+  });
+}
+
 if (process.exitCode) {
   console.error("\nSome checks FAILED — see above.");
 } else {

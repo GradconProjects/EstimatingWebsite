@@ -20,11 +20,16 @@
  * Variables). Do NOT prefix it with VITE_ — that prefix tells Vite to bundle a
  * variable into client code, which would defeat the whole point.
  */
+import { requireUser, fromOwnOrigin } from "./_auth.js";
 export default async function handler(req, res) {
   if (req.method !== "POST") {
     res.status(405).json({ error: "POST only" });
     return;
   }
+  // Until 10 Dec 2026 this function answered anyone: it now takes calls from the portal's own page
+  // only and, once sign-in is enforced, only from an approved device.
+  if (fromOwnOrigin(req) !== true) { res.status(403).json({ error: "The portal only." }); return; }
+  if (!(await requireUser(req, res))) return;
 
   const { line, candidates } = req.body || {};
   if (!line || !Array.isArray(candidates) || candidates.length === 0) {

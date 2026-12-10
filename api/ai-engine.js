@@ -39,6 +39,7 @@ import { marginAdvicePrompt, parseMarginAdvice } from "../src/lib/marginAdvice.j
 import { scopePrompt, parseScopeResult, scopeRequestError, scopeFileKind, scopeAlreadyList, SCOPE_RESULT_KEYS } from "../src/lib/scopeFinder.js";
 import { rateDocPrompt, parseRateDocs, rateDocRequestError, rateDocRows, RATE_DOC_RESULT_KEYS } from "../src/lib/rateDocs.js";
 
+import { requireUser } from "./_auth.js";
 export const config = { maxDuration: 300 };
 
 const MAX_FILES = 12;
@@ -382,6 +383,7 @@ export default async function handler(req, res) {
   const own = fromOwnOrigin(req);
   if (own !== true) { res.status(403).json({ error: "The AI Engine runs from the Gradcon portal only." }); return; }
   if (req.method !== "POST") { res.status(405).json({ error: "POST only" }); return; }
+  if (!(await requireUser(req, res))) return;
   const out = await runAiJob(req.body || {});
   res.setHeader("cache-control", "no-store");
   res.status(out.status).json(out.body);

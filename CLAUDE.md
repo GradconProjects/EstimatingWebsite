@@ -2606,6 +2606,100 @@ sessionStorage) and paints `#welcome-weather` beside the storage badge: sky
 rain chance and wind. Nothing shows when it cannot be read; the chip opens
 Settings. `test-weather.mjs` proves it on a mocked Open-Meteo.
 
+## Sign-in: a device is APPROVED once by an emailed code, then the PIN (stage 1 — the server functions)
+
+Two outside reviews (10 Dec 2026) found the app open to anyone holding its address: the database rule lets the
+public key read, write and delete every row, the server functions checked only where a request SAID it came from,
+`api/parse-assist.js` checked nothing, the login ran in the browser alone and the shared default PIN (2580) was in
+the page. Boma: "i love the easy pin but i just want the app unaccessible by outsiders"; then "go ahead with stage
+1". **Stage 1 is the server functions; the database and the file store are stage 2 and are NOT yet locked.** Rules:
+
+1. **The lock is the DEVICE APPROVAL, never the PIN.** A 4-digit PIN is 10,000 guesses, kept per browser. What makes
+   a browser trusted is a Supabase Auth session it holds for a portal account, earned once by typing a 6-digit code
+   emailed to that account's own address. The PIN stays as the daily screen on an approved device — a convenience.
+2. **`api/_auth.js` is the ONE place a session is checked** (verify-covered). Three modes, decided by the Vercel
+   project's variables, server-side only (`authMode(env)`): **off** — no `SUPABASE_SECRET_KEY` (a local copy, a
+   preview, the app as it was): nothing can be approved, nothing is asked; **ready** — the key is set: devices can be
+   approved, nothing is refused yet (the days in which both accounts approve their devices); **on** —
+   `PORTAL_AUTH=on`: every function refuses a call that carries no approved session. `requireUser(req, res)` is the
+   gate every handler calls after its origin check (`null` = it already answered 401 `{error, needsSignIn: true}` /
+   403 / 503); `verifySession(token)` asks `GET /auth/v1/user` (publishable key + the caller's Bearer token; a checked
+   token is trusted `VERIFY_CACHE_MS` = 60 s) and a session counts ONLY when the service says it is live, its email is
+   one of `portalUsers(env)` (`PORTAL_USERS`, default grady@ and projects@) AND the user carries
+   `app_metadata.gradcon_portal === true` (`PORTAL_MARKER`) — a marker only this server writes with the secret key,
+   so an account somebody signed up themselves is never a portal account whatever email it claims. The sign-in
+   service not answering is a 503, never "signed out". **A new function goes behind `requireUser` and into the
+   `calls` table of verify's "EVERY server function refuses" check** (it fails on a function it does not know).
+   Not behind it, on purpose: a scheduled call (`isCronCall`, answered before the gate — set `CRON_SECRET` in Vercel,
+   `authStatus().warning` says when it is missing) and Google's consent redirect and callback (navigations; they
+   carry no token, and only projects@ itself can complete them).
+3. **`api/auth.js`** (the twelfth function — a Hobby deployment takes no more): `GET` → `{auth: authStatus()}` (mode,
+   enforce, canApprove, users, missing, warning — never a key); `POST {action:"start", email}` → `startApproval`:
+   a portal account only (403), throttled per address (`codeThrottle`: one per `CODE_MIN_GAP_MS` = 30 s,
+   `CODE_MAX_PER_HOUR` = 6, kept in row `gradcon-auth-codes`), then `POST /auth/v1/admin/generate_link {type:
+   "magiclink"}` with the secret key — which makes the code WITHOUT Supabase sending mail (its built-in mailer only
+   delivers to the Supabase organisation's own members, read off Supabase's SMTP guide that day). An account that is
+   not yet marked is first made the portal's own (`markPortalUser`: the marker, a confirmed address and a random
+   password nobody knows — so a password somebody set on the address beforehand can never sign in) and a NEW code is
+   made after that. The code is emailed from the projects@ connection (`sendCodeMail` → `Gm.sendMessage`) and is
+   NEVER in the reply (`{ok, sentTo: masked, waitSec}`). `POST {action:"whoami"}` answers for the caller's session.
+   **The code email is the ONE message the app sends that nobody approved on a screen first**: only to the portal's
+   own addresses, only when one asks to approve a device, nothing in it but the code (`codeEmail`: no link).
+   A new-style secret key (`sb_secret_…`) goes on the `apikey` header ONLY (`secretHeaders`; Supabase refuses it as a
+   Bearer token); a legacy service_role JWT goes on both. The key is never logged, never in the repository, never
+   `VITE_`.
+4. **`portal/auth-client.js` is the browser half, placed by the assembler as the FIRST script of EVERY page**
+   (`withAuthClient` — the shell and the six app pages, asserted exactly once each; blanked in the offline copy).
+   It keeps the approvals (`localStorage["gradcon-auth-sessions"]` = `{email: {access_token, refresh_token,
+   expires_at, user, approvedAt}}` — one per account, so both accounts can be approved on one device), refreshes a
+   token ONE at a time (a per-frame promise AND a Web Lock `gradcon-auth-refresh`, re-reading first: a refresh token
+   is single-use, and two frames spending the same one would sign the device out), and **wraps `fetch` so every call
+   to this site's own `/api/…` carries `Authorization: Bearer <token>`** — relative or `location.origin + "/api/"`,
+   never another site, a static file or the database (stage 1 leaves the data calls exactly as they were); a caller's
+   own Authorization is never replaced. A refresh the service refuses (400 / 401 / 403) forgets the approval; the
+   service not answering keeps it. A 401 that says `needsSignIn` is retried once on a token refreshed NOW, and a
+   second refusal tells the shell (`localStorage["gradcon-auth-lost"]` + the `gradcon-auth-lost` event); any other
+   401 (Gmail's, a provider's) is passed through untouched. `window.gradconAuth` = `{token, refresh, verifyCode,
+   signOut(email, "local" | "others" | "global"), session, approved, forget, nativeFetch, …}`. **No call site adds
+   the token itself, and a new page of the portal must go through `withAuthClient`.**
+5. **The shell** (`portal-shell.html`, block "sign-in: device approval, then the PIN"): `askAuthMode()` reads
+   `GET /api/auth` on every load (cached in `gradcon-auth-mode`; a server with no sign-in block — a local copy — is
+   "off"; a server that does not answer leaves what the browser last heard). The login form: **off** → the PIN
+   alone, as before; otherwise an approved device with a PIN to check → the PIN is the whole sign-in; else the
+   approval step (`approve-panel`: the code `approve-code`, and on a device with no PIN of its own
+   `approve-pin-fields` — prefilled with the PIN just typed —, `approve-resend` held for the server's wait,
+   `approve-back`, and `approve-skip` "Not now" ONLY while the mode is ready). `pinFor(email)` = the device's own PIN,
+   else the default — **and no default at all once the mode is on** (`DEFAULT_PIN` is honoured only in off / ready);
+   `login-forgot` re-approves the device and picks a new PIN. `mustApprove` / `enforceApproval` send a remembered
+   sign-in on an unapproved device back to the sign-in screen once approval is required; in ready mode the dashboard
+   shows `approve-banner`. `onAuthLost` (the server refused as not approved) re-asks the mode, refreshes, asks
+   `whoami`, and on a refusal forgets the approval and returns to sign-in with the reason. Settings → **Sign-in &
+   devices** (`settings-signin`): the mode, whether THIS device is approved, **Sign out my other devices**
+   (`signin-others`), **Remove this device's approval** (`signin-remove`, two presses). "Log out" leaves the device
+   approved (the PIN is asked next time). `window.gradconSignIn` is the test seam.
+6. **Switching it on is the office's, in this order** (nothing in code does it): (a) Supabase → Settings → API Keys →
+   a SECRET key; (b) Vercel → Environment Variables → `SUPABASE_SECRET_KEY` (Production) and `CRON_SECRET`, redeploy
+   — mode becomes ready; (c) both accounts approve their devices; (d) `PORTAL_AUTH=on`, redeploy. **The way out if
+   nobody can sign in** (every device signed out AND the mailbox disconnected, so no code can be mailed): unset
+   `PORTAL_AUTH`. A tab on an older build carries no token and is refused until it reloads.
+7. **A backup was taken first** (10 Dec 2026 03:20 UTC, live build df81a26): schema `backup_20261210` inside the
+   database (`estimator_kv` — 120 rows, checked identical —, `file_listing` — the 3,895 files' names and sizes, NOT
+   the files —, `about`), which the public key cannot reach (406), and the same rows as a file handed to Boma.
+   Never restore from it on its own; never put a data backup in the repository.
+8. **Not done yet (stage 2, each needs its own go-ahead)**: the database rule and the file store still answer the
+   public key — the data calls must first carry the session, then the rules are tightened one evening after a
+   backup; the contact list is still inlined in the page (`register-seed.js`) and in the repository; the repository
+   is public; previews still talk to the live database.
+`verify.mjs` covers the modes, the session test (live, account, marker, cache, service down), every function's
+refusal by calling each handler, the scheduled and Google paths left outside, the code (account made ours first, a
+new code mailed, never returned, throttle, a service that will not make a link, the mail failing, a wrong key), the
+browser client in a fake window (token on /api only, one refresh, a refused refresh, offline, the retry, the lost
+signal, somebody else's 401, the code, both sign-outs) and the wiring; `test-device-approval.mjs` proves the three
+modes in the browser — the PIN alone with no sign-in server, the optional days (Not now, the dashboard notice, a
+wrong code, mismatched PINs, approval, the token on a call, the old shared PIN refused, Settings), and required (a
+remembered sign-in sent back, no skip, the token from inside an app's frame, one refresh for three calls, an
+approval withdrawn elsewhere, removal, no default PIN, both accounts on one device) — 46 checks.
+
 ## AI provider keys live on the server (api/)
 
 Grady, 10 Oct 2026: "code in the environment variables so i can add the api
@@ -6605,7 +6699,8 @@ if Estimates gains an element type Quotes already has a match for.
 
 ## Known limitations, on purpose (not oversights)
 
-- **No auth, even with Supabase configured.** The `estimator_kv` RLS
+- **The DATABASE has no auth yet (stage 2 of "Sign-in" above is not done).** The server functions
+  require an approved device once `PORTAL_AUTH=on`; the data does not. The `estimator_kv` RLS
   policy allows the anon key to read/write every row — this matches the
   app's original "no login" design, just shared across devices instead of
   confined to one browser, not a security boundary. Anyone with the URL

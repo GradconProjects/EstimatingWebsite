@@ -22,6 +22,7 @@ import { callChat, callChatWithTools, resolveProviderId, providerStatus } from "
 import * as Gm from "./_google.js";
 import { historyTools, runHistoryTool, HISTORY_TOOL_NAMES } from "./_versions.js";
 
+import { requireUser } from "./_auth.js";
 export const config = { maxDuration: 120 };
 
 const MAX_CONTEXT_CHARS = 90000;
@@ -123,6 +124,7 @@ export default async function handler(req, res) {
   const own = fromOwnOrigin(req);
   if (own !== true) { res.status(403).json({ error: "The chat runs from the Gradcon portal only." }); return; }
   if (req.method !== "POST") { res.status(405).json({ error: "POST only" }); return; }
+  if (!(await requireUser(req, res))) return;
   const out = await runChat(req.body || {});
   res.setHeader("cache-control", "no-store");
   res.status(out.status).json(out.body);

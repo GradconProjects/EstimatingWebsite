@@ -20,6 +20,7 @@
  */
 import * as Gm from "./_google.js";
 
+import { requireUser } from "./_auth.js";
 export const config = { maxDuration: 60 };
 const SUPABASE_URL = "https://xbmyhvrcuyapoarmchpv.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_Kr4dTFXhZsifAA28HmMAVQ_EDSR2DL0";
@@ -153,6 +154,8 @@ export async function runDrive(body, env = process.env, fetchImpl = fetch) {
 export default async function handler(req, res) {
   res.setHeader("cache-control", "no-store");
   const url = new URL(req.url, `https://${req.headers.host || "localhost"}`);
+  if (fromOwnOrigin(req) === false) { res.status(403).json({ error: "The portal only." }); return; }
+  if (!(await requireUser(req, res))) return;
   if (req.method === "GET" && url.searchParams.get("action") === "status") { const out = await runDrive({ action: "status" }); res.status(out.status).json(out.body); return; }
   if (fromOwnOrigin(req) !== true) { res.status(403).json({ error: "The portal only." }); return; }
   if (req.method !== "POST") { res.status(405).json({ error: "POST only" }); return; }

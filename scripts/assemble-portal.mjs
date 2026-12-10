@@ -247,6 +247,36 @@ if (OFFLINE) {
   }
 }
 
+/* --- Sign-in: every page carries portal/auth-client.js ------------------------
+ * The device approval, the token refresh and the wrapper that puts the session's token on every
+ * call to this site's /api functions (api/_auth.js is the server half). It goes in as the FIRST
+ * script of each page, so it is in place before any code of the page can call fetch. Asserted:
+ * a page that shipped without it would have its server calls refused once sign-in is enforced. */
+const authClientSrc = (() => {
+  let src = fs.readFileSync(path.join(root, "portal", "auth-client.js"), "utf8").replace(/<\/script/gi, "<\\/script");
+  if (!/root\.gradconAuth = \{/.test(src)) throw new Error("auth-client.js defines no gradconAuth");
+  if (OFFLINE) {
+    const n = (src.match(/var SB_(URL|KEY) = "[^"]*";/g) || []).length;
+    if (n !== 2) throw new Error("auth-client.js: the two cloud constants were not found for the offline copy");
+    src = src.replace(/var SB_(URL|KEY) = "[^"]*";/g, (m, which) => `var SB_${which} = "";`);
+  }
+  return src;
+})();
+const withAuthClient = (html, name) => {
+  const at = html.search(/<script[\s>]/i);
+  if (at < 0) throw new Error(`${name}: no <script> to put the sign-in client before`);
+  const out = html.slice(0, at) + `<script data-gradcon-auth>\n${authClientSrc}\n</script>\n` + html.slice(at);
+  if ((out.match(/<script data-gradcon-auth>/g) || []).length !== 1) throw new Error(`${name}: the sign-in client is not in the page exactly once`);
+  return out;
+};
+quotesHtml = withAuthClient(quotesHtml, "quotes");
+estimatesHtml = withAuthClient(estimatesHtml, "estimates-app.html");
+costPlannerHtml = withAuthClient(costPlannerHtml, "cost-planner.html");
+ratesLibraryHtml = withAuthClient(ratesLibraryHtml, "rates-library.html");
+aiEngineHtml = withAuthClient(aiEngineHtml, "ai-engine.html");
+registerHtml = withAuthClient(registerHtml, "register.html");
+console.log(`Sign-in client (${(authClientSrc.length / 1024).toFixed(1)} KB) placed first in the six app pages and the shell`);
+
 const quotesB64 = Buffer.from(quotesHtml, "utf8").toString("base64");
 const estimatesB64 = Buffer.from(estimatesHtml, "utf8").toString("base64");
 const costPlannerB64 = Buffer.from(costPlannerHtml, "utf8").toString("base64");
@@ -288,6 +318,7 @@ let shell = fs.readFileSync(shellPath, "utf8");
   }
   console.log(`Inlined the eight mate poses (${(poseBytes / 1024).toFixed(0)} KB of WebP) into the portal shell`);
 }
+shell = withAuthClient(shell, "portal-shell.html");
 shell = shell
   .replace("__QUOTES_B64__", quotesB64)
   .replace("__ESTIMATES_B64__", estimatesB64)
