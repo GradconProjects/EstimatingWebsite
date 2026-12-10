@@ -19,7 +19,7 @@ import {
   defaultRates, newElementItem, rateKey, suggestedLabourPrefill, computeExternalScopeLines,
   labourResourceRate, taskRowMeta, labourQuantities, autoLabourQtys, upgradeCrewTasks, blindingIncluded, autoMinimumCartage, autoConcreteSurcharge, autoEnvironmentLevy, computeRowTotal,
   computeElementUnitRates, computeProjectUnitRates, rowContext, computeElementReinforcementTonnes, getMarginSteps, additionalRowsFor, autoPigmentWashout, autoSpecialistShortLoad, autoSpecialistFees, categoryAppliesTo } from "../src/lib/costing.js";
-import { buildImportFromEstimate, normalizeElementName, geometryForLabel, edgeDepthMm } from "../src/lib/estimateImport.js";
+import { buildImportFromEstimate, normalizeElementName, geometryForLabel, edgeDepthMm, ESTIMATE_TYPE_MAP, NEAREST_TYPE_LABELS } from "../src/lib/estimateImport.js";
 import * as importAll from "../src/lib/estimateImport.js";
 import * as EB from "../src/lib/estimateBasis.js";
 import * as costingAll from "../src/lib/costing.js";
@@ -1266,15 +1266,68 @@ check("Import: unambiguous grade + bar diameter prefill cleanly with no flags", 
   assert.equal(flags.length, 0, `expected no flags, got: ${flags.join(" | ")}`);
 });
 
-check("Import: element type with no Quotes equivalent produces a flag and no item", () => {
+check("Import: a type the bridge has never heard of is flagged and makes no item", () => {
   const { quote, flags } = buildImportFromEstimate({
     project: { name: "Test Job" },
     lines: [
-      { ...estLine({}), category: "Water Tank (in-ground)", element: "Water Tank 1", elementId: "EL02", finalQty: 8 },
+      { ...estLine({}), category: "Some Future Type", element: "Future 1", elementId: "EL02", finalQty: 8 },
     ],
   });
   assert.equal(quote.items.length, 0);
-  assert.ok(flags.some((f) => f.includes("Water Tank")), `expected a Water Tank flag, got: ${flags.join(" | ")}`);
+  assert.ok(flags.some((f) => f.includes("Future 1") && /doesn't know about yet/.test(f)), `expected a flag, got: ${flags.join(" | ")}`);
+});
+
+check("Import: NO takeoff element is left off the quote — every Estimates type lands on a card, and counted or weighed steel is priced (10 Dec 2026)", () => {
+  // every type in the Estimates library is mapped onto a real Quotes type
+  const page = fs.readFileSync(new URL("../portal/estimates-app.html", import.meta.url), "utf8");
+  const a = page.indexOf("const LIBRARY = ["); assert.ok(a > 0);
+  const seg = page.slice(a, a + 60000); const re = /\{\s*id\s*:\s*"([a-z0-9_]+)"\s*,\s*label\s*:\s*"([^"]+)"\s*,\s*calc\s*:\s*"([a-z]+)"/g; let m; const labels = [];
+  while ((m = re.exec(seg))) labels.push(m[2]);
+  assert.ok(labels.length >= 70, `read ${labels.length} library types`);
+  const ids = new Set(ELEMENT_TYPES.map((t) => t.id));
+  const missing = labels.filter((l) => !ids.has(ESTIMATE_TYPE_MAP[l]));
+  assert.deepEqual(missing, [], `Estimates types with no Quotes card: ${missing.join(", ")}`);
+  assert.equal(ESTIMATE_TYPE_MAP["Capping Beam"], "capping_beam");
+  assert.equal(ESTIMATE_TYPE_MAP["Basement Slab"], "basement_slab");
+  assert.ok(Object.values(ESTIMATE_TYPE_MAP).every((v) => ids.has(v)), "no entry maps to nothing any more");
+  NEAREST_TYPE_LABELS.forEach((l) => assert.ok(l in ESTIMATE_TYPE_MAP, `${l} is listed as nearest but not mapped`));
+  // a capping beam with its bars, its additional starters, stirrups counted in no. and a row weighed in kg
+  const line = (o) => ({ ...estLine({}), category: "Capping Beam", element: "Capping Beam 1", elementId: "EL10", ...o });
+  const { quote, flags } = buildImportFromEstimate({ project: { name: "T" }, lines: [
+    line({ materialGroup: "Concrete", material: "N40 concrete", unit: "m³", finalQty: 10 }),
+    line({ materialGroup: "Reinforcement", material: "N16", spec: "Top bars", unit: "m", finalQty: 200 }),
+    line({ materialGroup: "Reinforcement", material: "N16", spec: "Starters", unit: "m", finalQty: 436.59, source: "addl" }),
+    line({ materialGroup: "Reinforcement", material: "N10", spec: "Capping beam — stirrups", unit: "no.", finalQty: 53, weightKg: 71.3 }),
+    line({ materialGroup: "Reinforcement", material: "N20", spec: "Trimmers by weight", unit: "kg", finalQty: 50, weightKg: 50, source: "addl" }),
+    line({ materialGroup: "Reinforcement", material: "N12", spec: "Pieces", unit: "no.", finalQty: 20, lengthM: 24, weightKg: 21.3, source: "addl" }),
+    line({ materialGroup: "Connections", material: "Drill & epoxy", spec: "Holes", unit: "no.", finalQty: 12 }),
+  ] });
+  assert.equal(quote.items.length, 1); const it = quote.items[0];
+  assert.equal(it.typeId, "capping_beam");
+  approxEqual(it.qtys[rateKey("PROCESSED BAR", "N16", "m")], 636.59, 1e-6);   // the additional starters ride with the beam's own bars
+  const kgm = (n) => FULL_CATALOG.find((c) => c.key === "PROCESSED BAR").products.find((p) => p.name === n).unitWeight;
+  approxEqual(it.qtys[rateKey("PROCESSED BAR", "N10", "m")] * kgm("N10"), 71.3, 0.02);   // stirrups counted in no. keep their weight
+  approxEqual(it.qtys[rateKey("PROCESSED BAR", "N20", "m")] * kgm("N20"), 50, 0.03);     // a row weighed in kg keeps its weight
+  assert.equal(it.qtys[rateKey("PROCESSED BAR", "N12", "m")], 24, "pieces with a length land as their metres");
+  assert.ok(flags.some((f) => /53 no\. of N10 .* priced on PROCESSED BAR N10/.test(f)), flags.join(" | "));
+  assert.ok(!flags.some((f) => /N10\).*no catalog line|doesn't know about yet/.test(f)), flags.join(" | "));
+  // a type with no twin says which card it was put on
+  const near2 = buildImportFromEstimate({ project: { name: "T" }, lines: [{ ...estLine({}), category: "Water Tank (in-ground)", element: "Water Tank 1", elementId: "EL02", finalQty: 8 }] });
+  assert.equal(near2.quote.items.length, 1); assert.equal(near2.quote.items[0].typeId, "manhole_pit");
+  assert.ok(near2.flags.some((f) => /Water Tank 1: Quotes has no "Water Tank \(in-ground\)" card of its own, so it is carried on a "Manhole/.test(f)), near2.flags.join(" | "));
+});
+
+check("Estimates register: Additional Reinforcement rows are counted in their bar size and MARKED there (never a separate group); a row with figures and no description warns (10 Dec 2026)", () => {
+  const page = fs.readFileSync(new URL("../portal/estimates-app.html", import.meta.url), "utf8");
+  assert.ok(/function isAddlLine\(l\)\{ return !!l && l\.source==="addl"; \}/.test(page), "ONE test of an additional line");
+  assert.ok(page.includes('data-testid="reg-addl-tag"') && page.includes('data-testid="mat-addl"') && page.includes('data-testid="reg-group-addl"'), "row tag, summary note, element-head count");
+  assert.ok(!page.includes("reg-chip-addl") && !page.includes("REG_MG_ADDL"), "no separate filter or chip for them — they stay in their bar size");
+  assert.ok(page.includes("if(isAddlLine(l)){ e.addl+=num(l.finalQty); e.addlN++; }"), "the summary row says how much of it the additional rows are");
+  assert.ok(page.includes('(isAddlLine(l)? " additional reinforcement additional rows" : "")'), "searching 'additional' finds the bar rows");
+  assert.ok(/<td>\$\{bpEsc\(l\.spec\)\}\$\{isAddlLine\(l\)\?/.test(page), "the tag is display only — the spec (the override key) is untouched");
+  assert.ok(page.includes("function addlRowUnnamed(r){\n  return !!r && addlRowQty(r)>0 && !String(r.desc||\"\").trim();\n}"), "ONE test of a row with figures and no name");
+  assert.ok(/if\(addlRowUnnamed\(r\)\)\{ out\.warnings=out\.warnings\|\|\[\]; out\.warnings\.push\(\{text:`Additional Reinforcement \/ Elements row/.test(page) && page.includes('section:"addl",level:"completeness"'), "…it is a completeness warning");
+  assert.ok(page.includes("if(addlRowUnnamed(r)) return ADDL_UNNAMED_HINT;"), "…and the row's Total cell says so");
 });
 
 check("Import: Concrete Stair maps to the staircase element type (used to be unmapped/flagged)", () => {
@@ -1541,7 +1594,10 @@ check("Import: a count-only reinforcement line (no length, e.g. ligatures) is fl
     ],
   });
   const item = quote.items[0];
-  assert.equal(item.qtys[rateKey("PROCESSED BAR", "N10", "m")], undefined); // no length was ever given — must not be invented
+  // 10 Dec 2026: steel weighed in kg is priced — as the metres of that bar that weigh the same, so the tonnage
+  // (what PROCESSED BAR is priced on) is the takeoff's own. Until then it was a flag only and never priced.
+  const n10 = FULL_CATALOG.find((c) => c.key === "PROCESSED BAR").products.find((p) => p.name === "N10");
+  approxEqual(item.qtys[rateKey("PROCESSED BAR", "N10", "m")] * n10.unitWeight, 40.01, 0.02);
   // The count line and its mass line use unrelated spec text in the source
   // tool ("Circular ligatures (top+mid+bottom zones)" vs "Circular
   // ligatures — mass"), so this bridge can't reliably recognise them as one
@@ -1549,8 +1605,8 @@ check("Import: a count-only reinforcement line (no length, e.g. ligatures) is fl
   // instead. That's a safe failure mode (both numbers stay visible) even if
   // slightly redundant; what actually matters is that the real weight (not
   // just the bare bar count) shows up somewhere in the flags.
-  assert.ok(flags.some((f) => f.includes("39.00") && f.includes("no.")), `expected the bar count to be flagged, got: ${flags.join(" | ")}`);
-  assert.ok(flags.some((f) => f.includes("40.01") && f.includes("kg")), `expected the actual weight to be flagged too, got: ${flags.join(" | ")}`);
+  assert.ok(flags.some((f) => /40\.0 kg of N10 .* priced on PROCESSED BAR N10/.test(f)), `expected the weight to be stated where it was priced, got: ${flags.join(" | ")}`);
+  assert.ok(flags.some((f) => f.includes("39.00") && f.includes("no.")), `the bare count (no length, no weight of its own) is still flagged, got: ${flags.join(" | ")}`);
 });
 
 check("TRENCH MESH covers every L-series size 3-8 bar, priced per length off its own catalog rate", () => {
@@ -4366,7 +4422,11 @@ check("Project Geometry carries a COUNT: $/no. leads the benchmark rates, sums a
     const grab = (name) => { const m = new RegExp("function " + name + "\\(r\\)\\{[\\s\\S]*?\\n\\}").exec(est); assert.ok(m, name + " in estimates-app.html"); return m[0]; };
     const num = (v) => { const n = parseFloat(v); return Number.isFinite(n) ? n : 0; };
     const dowelProduct = () => ({ kind: "bar" }); const DOWEL_PIECE_W_MM = 300;
-    const fns = new Function("num", "dowelProduct", "DOWEL_PIECE_W_MM", ["addlRowSetOut", "addlRowCount", "addlRunAsLength", "addlRowHint", "addlMeshProduct", "addlRowEach", "addlRowQty"].map((n) => (n === "addlMeshProduct" ? "function addlMeshProduct(r){ return null; }" : grab(n))).join("\n") + "\nfunction addlRowMult(r){ const m=num(r && r.mult); return m>0? m : 1; }\nreturn {addlRowQty, addlRowHint, addlRunAsLength};")(num, dowelProduct, DOWEL_PIECE_W_MM);
+    const fns = new Function("num", "dowelProduct", "DOWEL_PIECE_W_MM", "ADDL_UNNAMED_HINT", ["addlRowSetOut", "addlRowCount", "addlRunAsLength", "addlRowUnnamed", "addlRowHint", "addlMeshProduct", "addlRowEach", "addlRowQty"].map((n) => (n === "addlMeshProduct" ? "function addlMeshProduct(r){ return null; }" : grab(n))).join("\n") + "\nfunction addlRowMult(r){ const m=num(r && r.mult); return m>0? m : 1; }\nreturn {addlRowQty, addlRowHint, addlRunAsLength, addlRowUnnamed};")(num, dowelProduct, DOWEL_PIECE_W_MM, "NOT counted yet");
+    assert.equal(fns.addlRowUnnamed({ count: 4, lengthMm: 1200, unit: "m" }), true, "figures and no description");
+    assert.equal(fns.addlRowUnnamed({ desc: "Trimmers", count: 4, lengthMm: 1200, unit: "m" }), false);
+    assert.equal(fns.addlRowHint({ count: 4, lengthMm: 1200, unit: "m" }), "NOT counted yet", "…the Total cell says it is not counted");
+    assert.equal(fns.addlRowHint({ desc: "Trimmers", count: 4, lengthMm: 1200, unit: "m" }), "");
     assert.equal(fns.addlRowQty({ count: 4, runM: 16, unit: "m", mult: 2 }), 128, "4 bars along a 16 m run, × 2 = 128 m");
     assert.equal(fns.addlRowQty({ runM: 7.5, unit: "m" }), 7.5, "a run alone is one bar of that length");
     assert.ok(Math.abs(fns.addlRowQty({ runM: 16, spacing: 300, lengthMm: 600, unit: "m" }) - 32.4) < 1e-9, "a run at a spacing still sets pieces out (54 × 0.6)");
@@ -4378,7 +4438,7 @@ check("Project Geometry carries a COUNT: $/no. leads the benchmark rates, sums a
     assert.match(fns.addlRowHint({ count: 4, unit: "m" }), /Len each \(mm\), or a Run \(m\) with no spacing/, "a zero says what is missing");
     assert.match(fns.addlRowHint({ spacing: 300, unit: "m" }), /needs a Run/, "a spacing with no run");
     assert.match(fns.addlRowHint({ count: 3, unit: "m²" }), /Area ea/, "an area row with only a count");
-    assert.equal(fns.addlRowHint({ unit: "m" }), "", "a blank row has no hint"); assert.equal(fns.addlRowHint({ count: 4, runM: 16, unit: "m" }), "", "a row that prices has no hint");
+    assert.equal(fns.addlRowHint({ unit: "m" }), "", "a blank row has no hint"); assert.equal(fns.addlRowHint({ desc: "Bars", count: 4, runM: 16, unit: "m" }), "", "a row that prices has no hint");
     assert.match(est, /td\.textContent=fmt\(addlRowQty\(r\),2\)\+\(hint\? " ⓘ" : ""\); td\.title=hint; td\.classList\.toggle\("need",!!hint\);/, "the live refresh paints the hint with the figure");
     assert.match(est, /: addlRunAsLength\(r\) \? `\$\{cnt\}\$\{num\(r\.runM\)\} m run`/, "the register formula names the run");
     assert.match(est, /else if\(meshP\.kind==="trench" && addlRunAsLength\(r\)\)\{ const lm=n\*num\(r\.runM\)/, "a trench mesh row runs the length too");

@@ -31,7 +31,7 @@ export const ESTIMATE_EXPORT_KEY = "gradcon-estimate-export";
 export const ESTIMATE_TYPE_MAP = {
   "Bulk Excavation": "excavation_bulk",
   "Footing Excavation (standalone)": "excavation_trench",
-  "Slab Trim / Cut-to-fall": null,
+  "Slab Trim / Cut-to-fall": "excavation_bulk",
   "Backfill": "backfill_compaction",
   "Strip Footing": "strip_footings",
   "Pad Footing": "pile_caps_pad",
@@ -43,12 +43,16 @@ export const ESTIMATE_TYPE_MAP = {
   // is a subcontract line rather than a takeoff target.
   "Piles": "piles_bored",
   "Pile Cap": "pile_caps_pad",
-  "Ground Beam": null,
+  "Ground Beam": "internal_beam",
+  "Capping Beam": "capping_beam",
+  "Anchor Block": "anchor_block_strut",
   "Column Base Plate / Grout Pad": "column_base_plate",
   "Raft Slab": "raft_foundation",
   "Waffle Slab": "slab_on_ground",
   "Industrial Slab": "slab_on_ground",
   "Slab on Ground": "slab_on_ground",
+  "Basement Slab": "basement_slab",
+  "Lift Pit / Shaft": "manhole_pit",
   "Suspended Slab": "suspended_slab",
   "Suspended Beam": "suspended_beam",
   "Column": "rc_columns",
@@ -80,21 +84,53 @@ export const ESTIMATE_TYPE_MAP = {
   "Driveway": "driveway_hardstand",
   "Path": "paths_paving",
   "Hardstand": "driveway_hardstand",
-  "Equipment Pad": null,
+  "Equipment Pad": "plinth_machine_base",
   "Kerb / Channel / Spoon Drain": "kerbs_channels",
   // Estimates' standalone screed: the Quotes type is refined from the screed
   // PRODUCT on its register line (screedQuotesTypeId) — this entry is the
   // fallback when no product line is present.
   "Screed (standalone)": "screed_other",
-  "Drill & Dowel": null,
-  "Concrete Repair": null,
-  "Crack Repair / Sealing": null,
-  "Turntable Slab (vehicle turntable)": null,
-  "Swimming Pool (concrete shell)": null,
+  // 10 Dec 2026 (Boma, on bars missing downstream: "what else could have been left
+  // out"): NO takeoff element is left off the quote any more. A type with no
+  // Quotes twin lands on the nearest card (NEAREST_TYPE_LABELS — the flag names
+  // the card it was put on), and an alteration / allowance item with no priced
+  // rows lands on a Custom item card where its lines are flagged for pricing.
+  // Before this a Capping Beam, a Basement Slab, a Ground Beam, a Lift Pit and
+  // fifteen more types crossed as a flag only — the element, its concrete and
+  // every bar on it never reached the quote.
+  "Drill & Dowel": "custom_item",
+  "Drill &amp; Dowel": "custom_item",
+  "Sawcut / Core Drill": "custom_item",
+  "Demolition / Breakout": "custom_item",
+  "Scabble / Surface Preparation": "custom_item",
+  "Make Good / Patch": "custom_item",
+  "Concrete Repair": "custom_item",
+  "Crack Repair / Sealing": "custom_item",
+  "Temporary Shoring": "prelim_temporary_works",
+  "Temporary Propping": "prelim_temporary_works",
+  "Falsework (allowance)": "prelim_temporary_works",
+  "Access / Scaffold (allowance)": "prelim_temporary_works",
+  "Crane / Pump Set-up (allowance)": "prelim_cranage",
+  "Headwall / Wingwall": "headwall",
+  "Culvert / Drainage Structure": "culvert",
+  "Thrust Block": "anchor_block_strut",
+  "Barrier / Plinth / Kerb Unit": "kerbs_channels",
+  "Turntable Slab (vehicle turntable)": "slab_on_ground",
+  "Swimming Pool (concrete shell)": "pool_slab",
   "Concrete Planter / Garden Bed": "planter_wall",
-  "Water Tank (in-ground)": null,
+  "Water Tank (in-ground)": "manhole_pit",
   "Sump Pit (drainage)": "manhole_pit",
 };
+
+/** Estimates types carried on the NEAREST Quotes card rather than a twin — the import says which card. */
+export const NEAREST_TYPE_LABELS = new Set([
+  "Slab Trim / Cut-to-fall", "Ground Beam", "Lift Pit / Shaft", "Equipment Pad", "Thrust Block", "Barrier / Plinth / Kerb Unit",
+  "Turntable Slab (vehicle turntable)", "Swimming Pool (concrete shell)", "Water Tank (in-ground)",
+  "Drill & Dowel", "Drill &amp; Dowel", "Sawcut / Core Drill", "Demolition / Breakout", "Scabble / Surface Preparation", "Make Good / Patch",
+  "Concrete Repair", "Crack Repair / Sealing", "Temporary Shoring", "Temporary Propping", "Falsework (allowance)", "Access / Scaffold (allowance)",
+  "Crane / Pump Set-up (allowance)",
+]);
+const STEEL_GROUPS = ["Reinforcement", "Connections", "Joints"];
 
 const QUOTES_TYPE_BY_ID = {};
 ELEMENT_TYPES.forEach((t) => { QUOTES_TYPE_BY_ID[t.id] = t; });
@@ -323,6 +359,7 @@ export function buildImportFromEstimate(estimateExport) {
 
     const item = newElementItem(type);
     item.label = elementLabel;
+    if (NEAREST_TYPE_LABELS.has(estimateLabel)) flags.push(`${elementLabel}: Quotes has no "${String(estimateLabel).replace(/&amp;/g, "&")}" card of its own, so it is carried on a "${type.name}" card — every line of it is on that card or flagged below.`);
     // Measured geometry from the takeoff's Project Geometry table — the
     // divisors behind this element's $/lm and $/m² benchmark rates.
     const geom = elementGeometry[elementId] || {};
@@ -438,6 +475,21 @@ export function buildImportFromEstimate(estimateExport) {
         return;
       }
       lines.forEach((l) => map(l, rateKey("PROCESSED BAR", product.name, product.unit), Number(l.finalQty) || 0));
+    });
+
+    // --- Steel counted in PIECES (ligatures, stirrups, ties, an Additional row in no.) or weighed in kg is still that
+    // bar size's steel: it lands on PROCESSED BAR as the metres that weigh the same, so the tonnage and the price are
+    // the takeoff's own (10 Dec 2026 — these lines crossed as "no catalog line", and a column's ligatures were never
+    // priced). A bare count with no length and no weight is left for the sweep below to flag.
+    group.filter((l) => STEEL_GROUPS.includes(l.materialGroup) && (l.unit === "no." || l.unit === "kg") && !handled.has(l)).forEach((l) => {
+      const product = findBarProduct(l.material);
+      if (!product) return;
+      const kgm = Number(product.unitWeight) || 0;
+      const kg = l.unit === "kg" ? Number(l.finalQty) || 0 : Number(l.weightKg) || 0;
+      const metres = Number(l.lengthM) > 0 ? Number(l.lengthM) : (kgm > 0 && kg > 0 ? kg / kgm : 0);
+      if (!(metres > 0)) return;
+      map(l, rateKey("PROCESSED BAR", product.name, product.unit), Math.round(metres * 100) / 100);
+      flags.push(`${elementLabel}: ${(Number(l.finalQty) || 0).toFixed(l.unit === "kg" ? 1 : 0)} ${l.unit} of ${l.material} (${l.spec || "steel"}) priced on PROCESSED BAR ${product.name} as ${metres.toFixed(1)} m${kg > 0 ? ` — ${kg.toFixed(1)} kg` : ""}.`);
     });
 
     // --- Square Mesh: Quotes takes m² of coverage directly (it works out the

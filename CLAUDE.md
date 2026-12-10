@@ -6316,6 +6316,38 @@ element families waits on the owner's approval of the pad footing.
   parts. Before 6 Oct 2026 those elements reached Quotes with no m², so their
   cards showed no $/m².
 
+- **Additional Reinforcement rows are counted IN their bar size and MARKED there — and no takeoff element is left
+  off a quote** (Boma, 10 Dec 2026: "all rebars in additional reinforcment dont show up in the quantity register. what
+  else could have been left out"; with the Material group list open, "ADDITIONAL BARS also missing from this"; after
+  typing N40 starters as a test, "they are not where to be found"; then "i dont need the additional bars back
+  seperately though"). The live takeoff was read (read-only) and replayed in a browser: every one of its 11 additional
+  rows WAS a register line — an additional bar row is `Reinforcement | <bar size> | <the row's description>`, summed
+  into its bar size everywhere — but nothing on the screen said so, so they could not be told from the calculator's own
+  bars. Rules: (a) `isAddlLine(l)` (`l.source==="addl"`) is the ONE test; such a line stays in its own group and bar
+  size — **never a separate group, filter or chip** — and is only marked: a tag on its register row
+  (`reg-addl-tag`, display only: the spec, which the manual-override key is built from, is untouched), "incl. N m
+  additional (k rows)" on its Materials Summary row (`mat-addl`; `summarizeByMaterial` carries `addl` / `addlN`),
+  "k from additional rows" on the element head (`reg-group-addl`), and the search word "additional" finds them.
+  (b) **A row with figures and no description is said, never silent**: `addlRowUnnamed(r)` is the ONE test — the
+  row still prices nothing (the 23 Sep rule), but its Total cell reads amber "ⓘ NOT counted yet — give this row a
+  Description" (`addlRowHint`) and the element carries a completeness warning naming the row. (c) **The Quotes bridge
+  drops no element** (`estimateImport.js`): 18 Estimates types — Capping Beam, Basement Slab, Ground Beam, Anchor
+  Block, Lift Pit, and thirteen more — crossed as a flag only, so the element, its concrete and every bar on it never
+  reached the quote (on that takeoff 744 m of N16 and 2,934 m of N12). `ESTIMATE_TYPE_MAP` now carries EVERY library
+  label: a twin where Quotes has one (`capping_beam`, `basement_slab`, `anchor_block_strut`, `headwall`, `culvert`),
+  else the nearest card (`NEAREST_TYPE_LABELS` — the import flag names the card it was put on; alteration items land
+  on a Custom item card, temporary works on the preliminaries' Temporary Works / Cranage cards). `verify.mjs` reads
+  the library off the page and fails when a label has no Quotes card — **a new Estimates type is added to the map in
+  the same change**. (d) **Steel counted in pieces or weighed is priced**: a Reinforcement / Connections / Joints
+  line in `no.` or `kg` whose material is a bar size lands on PROCESSED BAR as its `lengthM`, else the metres that
+  weigh the same (kg ÷ the catalog kg/m — the tonnage, which is what the row prices on, is the takeoff's own), with a
+  flag stating the conversion; before this a column's ligatures were a "no catalog line" flag and never priced. A
+  bare count with no length and no weight is still flagged. `verify.mjs` covers the map, the capping beam with its
+  additional starters, stirrups by number, a row by weight and the nearest-card flag;
+  `test-register-addl.mjs` proves the register on the takeoff's copy (every row a line, the tags, no separate group,
+  the N40 starters in both summaries, a changed bar size on return, Export and Order Schedule, the search, the
+  unnamed row's amber cell and warning) — 15 checks.
+
 ## Estimates standards profile, allowances and review gate (Phase 4)
 
 - **The generic calculator measures three ways** (26 Oct 2026, Grady: "it

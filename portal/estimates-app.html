@@ -268,6 +268,8 @@ table.results tr:hover td{background:rgba(47,84,72,.06);}
 .pill.form{background:rgba(109,145,134,.2);color:#3c5f55;}
 .pill.exc{background:rgba(207,75,68,.16);color:#a83a34;}
 .pill.acc{background:rgba(124,74,90,.16);color:#7c4a5a;}
+.pill.addl-tag{background:rgba(196,138,44,.2);color:#7a5412;font-size:10px;margin-left:4px;}
+.addl-note{color:#7a5412;margin-left:6px;}
 tr.manual-override td{background:rgba(217,161,59,.14);}
 tr.manual-override:hover td{background:rgba(217,161,59,.22);}
 .manual-cell input[type=number]{width:80px;}
@@ -9542,7 +9544,7 @@ function registerFilteredLines(){
     if(REG_CHIP.mg && l.materialGroup!==REG_CHIP.mg) return false;
     if(REG_CHIP.manual && !l.manualOverride) return false;
     if(REG_CHIP.unreviewed){ const inst=INSTANCES.find(i=>i.id===l.elementId); if(inst && isReviewed(inst)) return false; }
-    if(q){ const inst=INSTANCES.find(i=>i.id===l.elementId)||{}; const warns=((inst.results||{}).warnings||[]).map(w=>w.text).join(" "); const hay=(l.element+" "+l.elementId+" "+l.material+" "+l.spec+" "+l.formula+" "+warns+" "+Object.values(inst.tags||{}).join(" ")).toLowerCase(); if(!hay.includes(q)) return false; }
+    if(q){ const inst=INSTANCES.find(i=>i.id===l.elementId)||{}; const warns=((inst.results||{}).warnings||[]).map(w=>w.text).join(" "); const hay=(l.element+" "+l.elementId+" "+l.material+" "+l.spec+" "+l.formula+" "+warns+" "+Object.values(inst.tags||{}).join(" ")+(isAddlLine(l)? " additional reinforcement additional rows" : "")).toLowerCase(); if(!hay.includes(q)) return false; }
     return true;
   });
 }
@@ -10063,7 +10065,13 @@ function addlRunAsLength(r){
 /** Why a row with figures on it still totals 0 — shown on the Total cell so
  * a zero is never mistaken for a stale figure. "" when the row prices, or is
  * blank. */
+/** A row that totals a figure but has no description is NOT on the takeoff (a half-typed row) — the ONE test. */
+function addlRowUnnamed(r){
+  return !!r && addlRowQty(r)>0 && !String(r.desc||"").trim();
+}
+const ADDL_UNNAMED_HINT="NOT counted yet — give this row a Description and it joins the takeoff";
 function addlRowHint(r){
+  if(addlRowUnnamed(r)) return ADDL_UNNAMED_HINT;
   if(!r || addlRowQty(r)>0) return "";
   const typed=["count","runM","spacing","lengthMm","widthMm","area","qty","mult"].some((k)=>num(r[k])>0);
   if(!typed) return "";
@@ -10850,7 +10858,7 @@ function refreshExtraConnCount(card,inst,field){
  * 2026, Grady: "the final number doesnt add up realtime"): before this the
  * cell was written only when the card was rebuilt. */
 function refreshAddlRowTotal(card,inst,field){
-  const m=/^addlRows\.(\d+)\./.exec(field||""); if(!m) return;
+  const m=/^addlRows\.(\d+)\./.exec(field||""); if(!m) return;   // every cell of the row, the description included
   const r=(inst.data.addlRows||[])[+m[1]]; const td=card.querySelector(`[data-addl-total="${m[1]}"]`);
   if(r && td){ const hint=addlRowHint(r); td.textContent=fmt(addlRowQty(r),2)+(hint? " ⓘ" : ""); td.title=hint; td.classList.toggle("need",!!hint); }
 }
@@ -11330,9 +11338,11 @@ function computeInstance(inst){
   // Additional reinforcement / elements — the catch-all rows, each priced on
   // its own geometry. A row with no description or no quantity is a
   // half-typed row, not a takeoff item, so it contributes nothing.
-  (Array.isArray(d.addlRows)? d.addlRows : []).forEach((r)=>{
+  (Array.isArray(d.addlRows)? d.addlRows : []).forEach((r,ri)=>{
     let qty=addlRowQty(r);
     let desc=(r.desc||"").trim();
+    // figures with no description: never a silent omission — the element says so until the row is named
+    if(addlRowUnnamed(r)){ out.warnings=out.warnings||[]; out.warnings.push({text:`Additional Reinforcement / Elements row ${ri+1} (${r.dia||"item"}, ${fmt(qty,2)} ${r.unit||"m"}) has no description, so it is NOT on the takeoff — give it a description to count it`,section:"addl",level:"completeness"}); }
     if(!(qty>0) || !desc) return;
     let unit=r.unit||"m";
     let waste=r.waste===undefined||r.waste===""? 0 : num(r.waste);
@@ -11457,6 +11467,11 @@ function barSplitStr(e){ const ks=Object.keys(e.by||{}); if(ks.length<2) return 
  * up by hand. Keyed by group, material and unit (a product measured two ways
  * stays two rows); kg rides along wherever a line carries weight. */
 function matKey(l){ return `${l.materialGroup||""}::${l.material||""}::${l.unit||""}`; }
+/** A register line that came from an element's Additional Reinforcement / Elements table — the ONE test.
+ * Such a line sits IN its own bar size and group like any other steel (Boma, 10 Dec 2026: "i dont need the additional
+ * bars back seperately") — it is only MARKED: a tag on its register row, "incl. N additional" on its Materials
+ * Summary row and a count on the element head, so nobody has to wonder whether the rows were counted. */
+function isAddlLine(l){ return !!l && l.source==="addl"; }
 function summarizeByMaterial(lines){
   const groups=new Map();
   (lines||[]).forEach(l=>{
@@ -11464,8 +11479,9 @@ function summarizeByMaterial(lines){
     const g=l.materialGroup||"(none)";
     if(!groups.has(g)) groups.set(g,new Map());
     const k=matKey(l); const m=groups.get(g);
-    let e=m.get(k); if(!e){ e={key:k, group:g, material:l.material||"", unit:l.unit||"", qty:0, finalQty:0, kg:0, sheets:0, n:0, elements:new Set()}; m.set(k,e); }
+    let e=m.get(k); if(!e){ e={key:k, group:g, material:l.material||"", unit:l.unit||"", qty:0, finalQty:0, kg:0, sheets:0, n:0, addl:0, addlN:0, elements:new Set()}; m.set(k,e); }
     e.qty+=num(l.qty); e.finalQty+=num(l.finalQty); e.kg+=num(l.weightKg); e.n++; e.elements.add(l.elementId);
+    if(isAddlLine(l)){ e.addl+=num(l.finalQty); e.addlN++; }   // of which: the Additional Reinforcement / Elements rows
     if(g==="Reinforcement" && l.unit==="m²") e.sheets+=(l.sheets!==undefined? l.sheets : Math.ceil(num(l.finalQty)/MESH_SHEET_AREA_M2));
   });
   const order=["Concrete","Reinforcement","Formwork","Base/Blinding","Vapour Barrier","Insulation","Excavation","Connections"];
@@ -11487,7 +11503,7 @@ function renderMaterialSummary(filtered, lines){
   const cur=document.getElementById("filterMaterial").value;
   host.innerHTML=`<div class="sechead">Materials Summary — ${scope}, one row per material (every concrete grade, bar size, mesh type, formwork type… on its own line; click a row to show only that material)</div>
    <div class="mat-summary">${sum.map(({group,rows})=>`<table class="results mat-table" data-mat-group="${bpEsc(group)}"><thead><tr><th><span class="pill ${pillClass(group)}">${bpEsc(group)}</span></th><th>Net</th><th>Final</th><th>Unit</th><th>kg</th><th>Elem.</th></tr></thead><tbody>
-     ${rows.map(r=>`<tr class="mat-row ${cur===r.key?'on':''}" data-mat-key="${bpEsc(r.key)}" title="Show only this material"><td>${bpEsc(r.material)}${r.sheets?` <span class="small">(${r.sheets} sheet${r.sheets===1?'':'s'})</span>`:''}</td><td style="text-align:right;">${fmt(r.qty,2)}</td><td style="text-align:right;"><b>${fmt(r.finalQty,2)}</b></td><td>${bpEsc(r.unit)}</td><td style="text-align:right;">${r.kg? fmt(r.kg,1):''}</td><td style="text-align:right;">${r.elements.size}</td></tr>`).join('')}
+     ${rows.map(r=>`<tr class="mat-row ${cur===r.key?'on':''}" data-mat-key="${bpEsc(r.key)}" title="Show only this material"><td>${bpEsc(r.material)}${r.sheets?` <span class="small">(${r.sheets} sheet${r.sheets===1?'':'s'})</span>`:''}${r.addlN?` <span class="small addl-note" data-testid="mat-addl" title="Included in this row's figures: what was typed on the Additional Reinforcement / Elements tables">incl. ${fmt(r.addl,2)} ${bpEsc(r.unit)} additional (${r.addlN} row${r.addlN===1?'':'s'})</span>`:''}</td><td style="text-align:right;">${fmt(r.qty,2)}</td><td style="text-align:right;"><b>${fmt(r.finalQty,2)}</b></td><td>${bpEsc(r.unit)}</td><td style="text-align:right;">${r.kg? fmt(r.kg,1):''}</td><td style="text-align:right;">${r.elements.size}</td></tr>`).join('')}
      ${rows.length>1? [...new Set(rows.map(r=>r.unit))].map(u=>{ const rs=rows.filter(r=>r.unit===u); if(rs.length<2 && new Set(rows.map(r=>r.unit)).size===1) return ''; return `<tr class="mat-total"><td>All ${bpEsc(group.toLowerCase())} (${bpEsc(u)})</td><td style="text-align:right;">${fmt(rs.reduce((s,r)=>s+r.qty,0),2)}</td><td style="text-align:right;"><b>${fmt(rs.reduce((s,r)=>s+r.finalQty,0),2)}</b></td><td>${bpEsc(u)}</td><td style="text-align:right;">${rs.some(r=>r.kg)? fmt(rs.reduce((s,r)=>s+r.kg,0),1):''}</td><td></td></tr>`; }).join('') : ''}
    </tbody></table>`).join('')}</div>
    ${steelSummaryStrip(filtered)}`;
@@ -11874,6 +11890,7 @@ function renderRegisterTable(){
     let gft=formworkTotals(glines), totF=gft.m2;
     let gbv=blindingVapourTotals(glines);
     let typeStr=reoTypeBreakdownStr(glines);
+    const gAddl=glines.filter(isAddlLine).length;
     const st=inst? elementStatus(inst) : null;
     const tags=inst? [tagOf(inst,'level'),tagOf(inst,'zone'),tagOf(inst,'pour')].filter(Boolean).join(' · ') : '';
     const title=inst? `<span class="badge">${inst.id}</span> <b>${bpEsc(inst.label)}</b>${st?` <span class="pill ${st.state==='reviewed'?'form':'acc'}" title="${bpEsc(st.title)}">${bpEsc(st.label)}</span>`:''}${tags?` <span class="small">[${bpEsc(tags)}]</span>`:''}` : `<b>${bpEsc(key)}</b> <span class="small">· ${new Set(glines.map(l=>l.elementId)).size} element(s)</span>`;
@@ -11881,13 +11898,13 @@ function renderRegisterTable(){
       <tr class="reg-group-head"><td colspan="${REG_COLS}">
         <button class="btn small ghost" data-action="regCollapseToggle" data-key="${bpEsc(mode+":"+key)}" title="Collapse/expand">${collapsed?'▸':'▾'}</button>
         ${title}
-        <span class="small"> · ${fmt(totC,2)}m³ concrete${concreteGradeStr(glines)?` <span style="opacity:.72;">(${concreteGradeStr(glines)})</span>`:''} · ${fmt(totR,1)}kg reo${typeStr?` <span style="opacity:.72;">(${typeStr})</span>`:''} · ${formworkStr(gft)}${gbv.blind?` · ${fmt(gbv.blind,2)}m³ blinding/base`:''}${gbv.vap?` · ${fmt(gbv.vap,2)}m² vapour barrier`:''} · ${glines.length} line${glines.length===1?'':'s'}</span>
+        <span class="small"> · ${fmt(totC,2)}m³ concrete${concreteGradeStr(glines)?` <span style="opacity:.72;">(${concreteGradeStr(glines)})</span>`:''} · ${fmt(totR,1)}kg reo${typeStr?` <span style="opacity:.72;">(${typeStr})</span>`:''} · ${formworkStr(gft)}${gbv.blind?` · ${fmt(gbv.blind,2)}m³ blinding/base`:''}${gbv.vap?` · ${fmt(gbv.vap,2)}m² vapour barrier`:''} · ${glines.length} line${glines.length===1?'':'s'}${gAddl?` · <span data-testid="reg-group-addl">${gAddl} from additional rows</span>`:''}</span>
         ${inst?`<button class="btn small danger" data-action="regDelete" data-id="${inst.id}" style="float:right;">✕ Remove element</button><button class="btn small" data-action="regOpen" data-id="${inst.id}" style="float:right;margin-right:6px;" title="Open this element in the workspace">↗ Open</button>`:''}
       </td></tr>
       ${collapsed? '' : glines.map(l=>{
         const li=INSTANCES.find(i=>i.id===l.elementId)||{data:{}};
         let ov=(li.data.manualOverrides && li.data.manualOverrides[l.overrideKey]) || {};
-        return `<tr class="${l.manualOverride?'manual-override':''}" data-line-inst="${l.elementId}" data-line-key="${bpEsc(l.overrideKey)}" title="Click to open the element at the section that produces this line"><td>${l.stage}</td><td>${l.category}</td><td>${bpEsc(l.element)}</td><td>${l.elementId}</td><td><span class="pill ${pillClass(l.materialGroup)}">${l.materialGroup}</span></td><td>${bpEsc(l.material)}</td><td>${bpEsc(l.spec)}</td><td>${fmt(l.qty,2)}</td><td>${l.unit}</td><td>${l.waste||0}%</td><td>${l.lap||0}%</td>
+        return `<tr class="${l.manualOverride?'manual-override':''}" data-line-inst="${l.elementId}" data-line-key="${bpEsc(l.overrideKey)}" title="Click to open the element at the section that produces this line"><td>${l.stage}</td><td>${l.category}</td><td>${bpEsc(l.element)}</td><td>${l.elementId}</td><td><span class="pill ${pillClass(l.materialGroup)}">${l.materialGroup}</span></td><td>${bpEsc(l.material)}</td><td>${bpEsc(l.spec)}${isAddlLine(l)?` <span class="pill addl-tag" data-testid="reg-addl-tag" title="Typed on this element's Additional Reinforcement / Elements table">additional</span>`:''}</td><td>${fmt(l.qty,2)}</td><td>${l.unit}</td><td>${l.waste||0}%</td><td>${l.lap||0}%</td>
         <td class="manual-cell"><input type="checkbox" data-reg-inst="${l.elementId}" data-reg-key="${l.overrideKey}" data-reg-sub="enabled" ${ov.enabled?'checked':''} title="Use a manually entered quantity instead of the system calculation for this line"></td>
         <td class="manual-cell"><input type="number" step="any" data-reg-inst="${l.elementId}" data-reg-key="${l.overrideKey}" data-reg-sub="qty" value="${ov.qty===undefined||ov.qty===''?'':ov.qty}" placeholder="${fmt(l.manualOverride?l.calculatedQty:l.finalQty,2)}" title="Manual quantity — the system value stays beside it">${ov.enabled?`<input type="text" class="manual-reason" data-reg-inst="${l.elementId}" data-reg-key="${l.overrideKey}" data-reg-sub="reason" value="${bpEsc(ov.reason||'')}" placeholder="Reason">`:''}</td>
         <td><b>${fmt(l.finalQty,2)}</b>${l.manualOverride?` <span class="manual-badge" title="Manually entered — system calculated ${fmt(l.calculatedQty,2)}">✎ manual · sys ${fmt(l.calculatedQty,2)}</span>`:''}</td>
