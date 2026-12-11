@@ -4849,12 +4849,15 @@ open (it is), blueprint restores the stored classic fold as
 (falls back to `CARD_TAB_MEMORY`) and re-arms the blueprint sticky
 observer. `test-card-rerender-fold.mjs` proves both layouts.
 
-## Estimates 2.0 workspace (a THIRD layout — opt-in, on `feature/estimates-v2`, not merged)
+## Estimates 2.0 workspace (a THIRD layout — opt-in, off by default; live since 11 Dec 2026)
 
 Boma, 10 Dec 2026, with the "Gradcon Estimates 2.0" brief (phase 2: "Modern application shell. Resizable workspace
 panels. Project navigator. Command toolbar. Interactive inspector. Theme and animation improvements"): "lets start
 phase 2 and make sure it will be easy to revert to the last backup incase we break something". The record of what is
-built and what is not is `docs/ESTIMATES_2.md` — keep it truthful with each increment. Rules:
+built and what is not is `docs/ESTIMATES_2.md` — keep it truthful with each increment. Phases 1 and 2 were merged to
+`main` on 11 Dec 2026 at Boma's word ("leave the stage 1 and do the rest but make sure nothing is broken" — the sign-in
+stage 1 left dormant as it was), after the full suite and 32 browser tests on the merged build; later phases are built
+on `feature/estimates-v2` again and merged only when he says so. Rules:
 
 1. **It is a third layout over the blueprint layout's machinery, and the other two stay.** `body[data-ui="v2"]` is set
    BESIDE `body[data-shell="blueprint"]`: `SHELL_MODE` stays "classic" | "blueprint" (every existing branch reads it as
@@ -6751,8 +6754,8 @@ flags once, on the freshly-created project; dismissing just clears
 `quote.importFlags`. Extend `ESTIMATE_TYPE_MAP` there (not `catalog.js`)
 if Estimates gains an element type Quotes already has a match for.
 
-**A re-publish RECONCILES — it never replaces the bridge's cards (Estimates 2.0 brief, phase 1, 10 Dec 2026; on
-`feature/estimates-v2`, see `docs/ESTIMATES_2.md`).** Until then a second publish of the same takeoff swapped every
+**A re-publish RECONCILES — it never replaces the bridge's cards (Estimates 2.0 brief, phase 1, 10 Dec 2026; live
+since 11 Dec 2026, see `docs/ESTIMATES_2.md`).** Until then a second publish of the same takeoff swapped every
 `fromEstimate` card for a freshly built one, so everything typed on those cards in Quotes went with them, and the
 write was made from the App level behind an editor that might be holding the project. Rules:
 1. **Estimates owns what it measured; Quotes owns everything else.** `buildImportFromEstimate` stamps each card with
@@ -6776,7 +6779,9 @@ write was made from the App level behind an editor that might be holding the pro
    unexplained. A quote in `RATES_LOCKED_STATUSES` (`isLockedQuote`) is NEVER changed on its own.
 3. **The write is the open editor's, or a checked one.** `App.jsx` keeps the publish as PENDING
    (`localStorage["gradcon-estimate-pending"][projectId]`, `setPendingPublish` / `readPendingPublishes` /
-   `clearPendingPublish`) and: the project open in the editor → the editor applies it through its own `setQuote`
+   `clearPendingPublish`; **a browser whose storage is full holds the publish in the window's memory instead —
+   `setPendingPublish` answers "memory" — because the Estimates hand-off key is removed once read and a publish must
+   never be dropped silently**) and: the project open in the editor → the editor applies it through its own `setQuote`
    (`applyEstimate`, a `before-estimates` version kept first, never from a stale build); any other project → applied
    at the App level only when safe, through `writeQuoteChecked`; otherwise it waits and the project shows
    `EstimateUpdateBand` (`estimate-update`: why, the counts, direct cost before → after, **Review the changes**,

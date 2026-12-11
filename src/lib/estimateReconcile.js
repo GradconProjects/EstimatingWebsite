@@ -201,13 +201,41 @@ export function publishIsSafe(report) {
 /* ---------- a publish waiting for the project to be opened (this browser) ---------- */
 export const ESTIMATE_PENDING_KEY = "gradcon-estimate-pending";
 const store = (s) => s || (typeof window !== "undefined" ? window.localStorage : null);
+// A browser gives one site about 5 MB of storage and every app of the portal shares it. When it will not take a
+// waiting publish, the publish is held in this window's memory instead — it must never be dropped silently (the
+// Estimates hand-off key is removed once it has been read). A copy held here is lost on a reload; the next
+// publish from Estimates brings it back.
+const heldInMemory = {};
 export function readPendingPublishes(storage) {
-  try { const v = JSON.parse(store(storage).getItem(ESTIMATE_PENDING_KEY) || "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; }
+  let stored = {};
+  try { const v = JSON.parse(store(storage).getItem(ESTIMATE_PENDING_KEY) || "{}"); if (v && typeof v === "object") stored = v; } catch { stored = {}; }
+  return storage ? stored : { ...stored, ...heldInMemory };
 }
+/** → true (stored in the browser), "memory" (the browser's storage refused it: held for this window), false (nothing to keep). */
 export function setPendingPublish(projectId, payload, storage, at = new Date().toISOString()) {
   if (!projectId || !payload) return false;
-  try { const all = readPendingPublishes(storage); all[projectId] = { at, payload }; store(storage).setItem(ESTIMATE_PENDING_KEY, JSON.stringify(all)); return true; } catch { return false; }
+  const entry = { at, payload };
+  try {
+    let all = {};
+    try { const v = JSON.parse(store(storage).getItem(ESTIMATE_PENDING_KEY) || "{}"); if (v && typeof v === "object") all = v; } catch { all = {}; }
+    all[projectId] = entry;
+    store(storage).setItem(ESTIMATE_PENDING_KEY, JSON.stringify(all));
+    if (!storage) delete heldInMemory[projectId];
+    return true;
+  } catch {
+    if (storage) return false;
+    heldInMemory[projectId] = entry;
+    return "memory";
+  }
 }
 export function clearPendingPublish(projectId, storage) {
-  try { const all = readPendingPublishes(storage); if (!(projectId in all)) return; delete all[projectId]; const s = store(storage); if (Object.keys(all).length) s.setItem(ESTIMATE_PENDING_KEY, JSON.stringify(all)); else s.removeItem(ESTIMATE_PENDING_KEY); } catch { /* nothing to clear */ }
+  if (!storage) delete heldInMemory[projectId];
+  try {
+    let all = {};
+    try { const v = JSON.parse(store(storage).getItem(ESTIMATE_PENDING_KEY) || "{}"); if (v && typeof v === "object") all = v; } catch { all = {}; }
+    if (!(projectId in all)) return;
+    delete all[projectId];
+    const s = store(storage);
+    if (Object.keys(all).length) s.setItem(ESTIMATE_PENDING_KEY, JSON.stringify(all)); else s.removeItem(ESTIMATE_PENDING_KEY);
+  } catch { /* nothing more to clear */ }
 }

@@ -5,8 +5,9 @@ on the existing calculators, in seven phases. This file is the running record: w
 tested, what is not, and the rules the work is held to. It is updated with each increment; nothing in
 it is claimed that a test did not show.
 
-**State on 10 Dec 2026: phases 1 and 2 are built and tested on the branch. Nothing is merged; the live
-site is unchanged by either.**
+**State on 11 Dec 2026: phases 1 and 2 are LIVE (merged to `main` at Boma's instruction that day). The new
+workspace is off until someone switches it on; the re-publish rules of phase 1 apply to every project.
+Phases 3–7 are not built.**
 
 ## The rules this work is held to
 
@@ -23,7 +24,7 @@ site is unchanged by either.**
 - **A backup exists** from before any of this: database schema `backup_20261210` (see CLAUDE.md,
   "Sign-in", rule 7) and the file handed to Boma the same day.
 
-## Phase 1 — stability and prefill (BUILT, tested, not merged)
+## Phase 1 — stability and prefill (BUILT, tested, live since 11 Dec 2026)
 
 | Item (brief section) | What changed | Proof |
 |---|---|---|
@@ -50,7 +51,7 @@ site is unchanged by either.**
   last-save-wins between two browsers. That needs a revision check on the row and is not done.
 - IndexedDB, a durable pending-save queue and offline recovery (brief 18) are not built.
 
-## Phase 2 — the Estimates 2.0 workspace (BUILT, tested, not merged)
+## Phase 2 — the Estimates 2.0 workspace (BUILT, tested, live since 11 Dec 2026 — off by default)
 
 A THIRD layout for Estimates, beside the classic and blueprint layouts, which both stay exactly as they
 were. It is **off unless switched on** (Settings → "Estimates 2.0 workspace (preview)", or the
@@ -103,12 +104,15 @@ changed (typing and sync 13, register 15, assumptions 35, full browser storage 1
 
 1. **Just the look** — in Estimates: **Layout ▾ → Classic** (or Blueprint). Or Settings → untick
    "Estimates 2.0 workspace (preview)". Nothing else is needed; no data is involved.
-2. **Take phase 2 out of the code** — it is one commit on `feature/estimates-v2`. `git revert` that
-   commit, or reset the branch to the checkpoint **`backup/2026-12-10-estimates-v2-phase1`** (phase 1
-   as tested, commit `8bbf611`). The live site is not involved: it builds `main`, which has none of this.
-3. **The live site as it was before any of today's work** — branch **`backup/2026-12-10-pre-signin`**
+2. **Take phase 2 out of the live site** — it is one commit (`3d50015`). `git revert` it on `main` and
+   push; phase 1 stays. The checkpoint **`backup/2026-12-10-estimates-v2-phase1`** (`8bbf611`) is phase 1
+   alone, as tested.
+3. **Take both phases out** — the live site as it was before them is commit `c7dfcfb` (sign-in stage 1,
+   dormant). Revert the commits after it on `main`, or roll the site back to that
+   deployment from the Vercel dashboard's Deployments list, which needs no code change.
+4. **The live site before any of this week's work** — branch **`backup/2026-12-10-pre-signin`**
    (commit `df81a26`).
-4. **The data** — nothing in phases 1–2 changes stored data, so there is nothing to restore. If it were
+5. **The data** — nothing in phases 1–2 changes stored data, so there is nothing to restore. If it were
    ever needed: the snapshot of 10 Dec 2026 is in the database under `backup_20261210` and in the file
    handed to Boma that day. It is never restored automatically.
 

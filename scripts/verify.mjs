@@ -22,6 +22,7 @@ import {
 import { buildImportFromEstimate, normalizeElementName, geometryForLabel, edgeDepthMm, ESTIMATE_TYPE_MAP, NEAREST_TYPE_LABELS } from "../src/lib/estimateImport.js";
 import * as importAll from "../src/lib/estimateImport.js";
 import * as EB from "../src/lib/estimateBasis.js";
+import * as reconcileAll from "../src/lib/estimateReconcile.js";
 import * as costingAll from "../src/lib/costing.js";
 import * as easyQuoteAll from "../src/lib/easyQuote.js";
 import { PROJECT_SORTS, sortProjects, sortValue, defaultSortDir, preferredSortKey, isProjectSortKey } from "../src/lib/projectSort.js";
@@ -7853,7 +7854,7 @@ check("Estimates saves with a full browser (Boma, 8 Dec 2026: \"Save failed — 
   check("Re-publish and save safeguards: the wiring — Quotes never replaces the bridge's cards again, the open editor applies a publish itself, a refused save is never called saved", () => {
     const app = fs.readFileSync(new URL("../src/App.jsx", import.meta.url), "utf8");
     assertTrue(!/items: \[\.\.\.freshQuote\.items, \.\.\.manualKept\]/.test(app) && !/manualKept/.test(app), "the replace-everything merge is gone");
-    assertTrue(/setPendingPublish\(existing\.id, estimateExport\);\s*\n\s*if \(existing\.id === activeIdRef\.current\) \{ setEstimateTick/.test(app), "a publish for the project the editor holds is handed to the editor");
+    assertTrue(/setPendingPublish\(existing\.id, estimateExport\);\s*\n[^\n]*\n\s*if \(existing\.id === activeIdRef\.current\) \{ setEstimateTick/.test(app), "a publish for the project the editor holds is handed to the editor");
     assertTrue(/if \(publishIsSafe\(out\.report\)\.auto && existing\.id !== activeIdRef\.current\) \{\s*\n\s*const landed = await writeQuoteChecked\(existing\.storageKey, out\.quote\);/.test(app), "elsewhere it is applied only when safe, with a checked write");
     assertTrue(/keepVersion\("before-estimates"\)/.test(app) && /setQuote\(\(q\) => reconcileEstimateImport\(q, fresh, choices\)\.quote\);/.test(app) && /if \(!estPending \|\| !estFresh \|\| staleBuild\(\)\) return;/.test(app), "the editor applies through its own state, a version kept first, never from an older build");
     assertTrue(/openOnes\[openOnes\.length - 1\] \|\| sameTakeoff\[0\]/.test(app), "a takeoff with a revision publishes to the open one, never to the submitted original while another exists");
@@ -8013,6 +8014,28 @@ check("Estimates saves with a full browser (Boma, 8 Dec 2026: \"Save failed — 
     assertTrue(/id="app-frame"[^>]*allowfullscreen/.test(shell), "the app frame may go full screen (focus mode)");
   });
 }
+
+check("Re-publish: a waiting publish is never dropped when the browser's storage is full — it is held for the window, read back, and cleared", () => {
+  const payload = { project: { name: "Full browser" }, lines: [{ elementId: "EL01" }] };
+  // no browser storage at all (as when a write is refused): held in memory, read back, cleared
+  assert.equal(reconcileAll.setPendingPublish("proj_full", payload), "memory", "a refused write is held in memory, and says so");
+  assert.equal(reconcileAll.readPendingPublishes().proj_full.payload.project.name, "Full browser", "…and is read back for the editor");
+  reconcileAll.clearPendingPublish("proj_full");
+  assert.equal(reconcileAll.readPendingPublishes().proj_full, undefined, "…and cleared once applied or discarded");
+  // a storage that takes the write: stored there, nothing left in memory
+  const box = {}; const ok = { getItem: (k) => (k in box ? box[k] : null), setItem: (k, v) => { box[k] = v; }, removeItem: (k) => { delete box[k]; } };
+  assert.equal(reconcileAll.setPendingPublish("proj_ok", payload, ok), true);
+  assert.equal(reconcileAll.readPendingPublishes(ok).proj_ok.payload.lines.length, 1);
+  assert.equal(reconcileAll.readPendingPublishes().proj_ok, undefined, "a stored publish is not also held in memory");
+  // a storage handed in that refuses: the caller is told (false), and an earlier waiting publish is left as it was
+  const full = { getItem: ok.getItem, setItem: () => { throw new Error("QuotaExceededError"); }, removeItem: ok.removeItem };
+  assert.equal(reconcileAll.setPendingPublish("proj_other", payload, full), false);
+  assert.equal(reconcileAll.readPendingPublishes(full).proj_ok.payload.project.name, "Full browser");
+  reconcileAll.clearPendingPublish("proj_ok", ok);
+  assert.equal(box[reconcileAll.ESTIMATE_PENDING_KEY], undefined, "the last waiting publish cleared removes the key");
+  const app = fs.readFileSync(new URL("../src/App.jsx", import.meta.url), "utf8");
+  assertTrue(/const kept = setPendingPublish\(existing\.id, estimateExport\);\s*\n\s*if \(kept !== true\) console\.warn/.test(app), "the App notes a publish that could only be held for the window");
+});
 
 if (process.exitCode) {
   console.error("\nSome checks FAILED — see above.");

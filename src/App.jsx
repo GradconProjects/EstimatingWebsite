@@ -386,7 +386,8 @@ export default function App() {
         //   - when the project is the one open in the editor, the editor applies it through its own setQuote;
         //   - otherwise it is applied here only when it is safe to (open work, no conflict, nothing removed)
         //     with a checked write; anything else waits for a person, in the project.
-        setPendingPublish(existing.id, estimateExport);
+        const kept = setPendingPublish(existing.id, estimateExport);
+        if (kept !== true) console.warn("Estimates import: this browser's storage is full — the publish is held for this window only", existing.storageKey);
         if (existing.id === activeIdRef.current) { setEstimateTick((n) => n + 1); return; }
         const prev = await readQuote(existing.storageKey);
         if (!prev) {
